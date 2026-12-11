@@ -92,7 +92,9 @@ namespace DumpV8File.net
                     V8FileManipulation.V8DgnLoad(parser.Object.FileName);
                     if (!string.IsNullOrEmpty(parser.Object.DumpFileName) && !string.IsNullOrEmpty(parser.Object.OutDir))
                     {
-                        var outFileName = Path.Combine(parser.Object.OutDir, Path.GetFileName(parser.Object.DumpFileName));
+                        var fileOutDir = V8FileManipulation.GetFileOutputDirectory(parser.Object.OutDir, parser.Object.FileName);
+                        Directory.CreateDirectory(fileOutDir);
+                        var outFileName = Path.Combine(fileOutDir, Path.GetFileNameWithoutExtension(parser.Object.FileName) + ".out");
                         using StreamWriter sw = new(outFileName);
                         V8FileManipulation.V8DgnParse(sw);
                     }

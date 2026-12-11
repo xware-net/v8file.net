@@ -126,7 +126,9 @@ namespace v8file.net
         {
             try
             {
-                using BinaryWriter bw = new(File.Open(Path.ChangeExtension(Path.Combine(outDir, Path.GetFileName(fileName)), ".dict"), FileMode.Create));
+                var fileOutDir = V8FileManipulation.GetFileOutputDirectory(outDir, fileName);
+                Directory.CreateDirectory(fileOutDir);
+                using BinaryWriter bw = new(File.Open(Path.ChangeExtension(Path.Combine(fileOutDir, Path.GetFileName(fileName)), ".dict"), FileMode.Create));
                 elements.Save(bw, new UInt64());
                 models.Save(bw, new UInt32());
             }
@@ -139,7 +141,8 @@ namespace v8file.net
         {
             try
             {
-                using BinaryReader bw = new(File.Open(Path.ChangeExtension(Path.Combine(outDir, Path.GetFileName(fileName)), ".dict"), FileMode.Open));
+                var fileOutDir = V8FileManipulation.GetFileOutputDirectory(outDir, fileName);
+                using BinaryReader bw = new(File.Open(Path.ChangeExtension(Path.Combine(fileOutDir, Path.GetFileName(fileName)), ".dict"), FileMode.Open));
                 elements.Load(bw, new UInt64());
                 models.Load(bw, new UInt32());
             }

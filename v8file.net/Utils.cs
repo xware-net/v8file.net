@@ -86,8 +86,8 @@ namespace v8file.net
             return bt;
         }
 
-        // Mirrors v8Power2() in v8file.cpp: despite the name, the V8 linkage
-        // exponent is base 4.
+        // Remote linkage sizes are mantissa * 2^exponent words. Verified against
+        // the type 111 dependency linkage (mantissa 156, exponent 5, 4992 words).
         public static int V8Power2(int x)
         {
             int pwr = 1;
@@ -95,7 +95,7 @@ namespace v8file.net
 
             while (xx > 0)
             {
-                pwr *= 4;
+                pwr *= 2;
                 xx--;
             }
 

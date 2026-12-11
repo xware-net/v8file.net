@@ -16,6 +16,7 @@ namespace DumpV8FileParts.net
         public string OutDir { get; set; }
         public string ElementId { get; set; }
         public string LevelId { get; set; }
+        public bool Inventory { get; set; }
     }
 
     static class Program
@@ -75,6 +76,11 @@ namespace DumpV8FileParts.net
                .WithDescription("Specifies the level id.")
                .SetDefault("*");
 
+            parser.Setup(arg => arg.Inventory)
+               .As('i', "inventory")
+               .WithDescription("Counts the element types in the file and writes inventory.txt to the output directory.")
+               .SetDefault(false);
+
             parser.SetupHelp("?", "h", "help")
                .WithHeader("Usage is: DumpV8FileAttributes.net -f fileName -o outputDir [-t elementType] [-e elementId] [-l levelId] ...")
                .Callback(text => Console.WriteLine(text));
@@ -105,7 +111,17 @@ namespace DumpV8FileParts.net
                     V8FileOLEStorage.V8DgnGetProperties();
                     V8FileManipulation.V8DgnLoad(parser.Object.FileName);
 
-                    if (parser.Object.ElementType != "-1" && parser.Object.LevelId != "*")
+                    if (parser.Object.Inventory)
+                    {
+                        // DumpV8FileAttributes.net -f fileName -o outputDir -i counts the element types present in the file
+                        var inventory = Path.Combine(parser.Object.OutDir, "inventory.txt");
+                        using (var sw = new StreamWriter(inventory))
+                        {
+                            V8FileManipulation.V8ScanElementTypes(sw);
+                        }
+                        Console.WriteLine($"Inventory written to {inventory}");
+                    }
+                    else if (parser.Object.ElementType != "-1" && parser.Object.LevelId != "*")
                     {
                         // DumpV8FileAttributes.net -f fileName -o outputDir -t elementType -l levelId extracts element of type elementType on level levelId information parts
                         // eg: -f "n:\temp\dgns\Animation.dgn" -o "n:\temp\outdir" -t 5 -l 3 (extract ACS information)

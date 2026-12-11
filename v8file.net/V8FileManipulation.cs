@@ -1,5 +1,6 @@
 ﻿using NLog;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -17,6 +18,15 @@ namespace v8file.net
         private static string OutDir = null;
         private static Tree Tree;
         private static TreeNode RootNode;
+
+        public static string GetFileOutputDirectory(string outDir, string fileName)
+        {
+            var extension = Path.GetExtension(fileName).TrimStart('.').ToLowerInvariant();
+            var category = string.IsNullOrEmpty(extension) ? "other" : extension;
+            return Path.Combine(outDir, category, Path.GetFileNameWithoutExtension(fileName));
+        }
+
+        private static string FileOutDir => GetFileOutputDirectory(OutDir, CMFileInfo.Files[CMFileInfo.NumFiles - 1].FileName);
 
         public static void V8DgnFreeAll(string outDir = null)
         {
@@ -132,38 +142,22 @@ namespace v8file.net
             string[] files = Directory.GetFiles(".", pattern);
             if (SaveToDir)
             {
-                if (pattern == "*.modelIndexItem")
-                {
-                    if (!Directory.Exists(Path.Combine(OutDir, "modelIndex")))
-                        Directory.CreateDirectory(Path.Combine(OutDir, "modelIndex"));
-                    Array.ForEach(files, f => File.Copy(f, Path.Combine(OutDir, "modelIndex", Path.GetFileName(f)), true));
-                }
-                else if (pattern == "*.modelIndex")
-                {
-                    if (!Directory.Exists(Path.Combine(OutDir, "modelIndex")))
-                        Directory.CreateDirectory(Path.Combine(OutDir, "modelIndex"));
-                    Array.ForEach(files, f => File.Copy(f, Path.Combine(OutDir, "modelIndex", Path.GetFileName(f)), true));
-                }
-                else if (pattern == "*.model")
-                {
-                    if (!Directory.Exists(Path.Combine(OutDir, "model")))
-                        Directory.CreateDirectory(Path.Combine(OutDir, "model"));
-                    Array.ForEach(files, f => File.Copy(f, Path.Combine(OutDir, "model", Path.GetFileName(f)), true));
-                }
+                string fileOutDir = FileOutDir;
+                string subDir;
+                if (dumps)
+                    subDir = Path.Combine(fileOutDir, "Dumps");
                 else if (pattern == "*.bmp")
-                {
-                    if (!Directory.Exists(OutDir))
-                        Directory.CreateDirectory(OutDir);
-                    Array.ForEach(files, f => File.Copy(f, Path.Combine(OutDir, Path.GetFileName(f)), true));
-                }
+                    subDir = fileOutDir;
+                else if (pattern == "*.modelIndexItem" || pattern == "*.modelIndex")
+                    subDir = Path.Combine(fileOutDir, "ModelIndex");
+                else if (pattern == "*.model")
+                    subDir = Path.Combine(fileOutDir, "Model");
                 else
-                {
-                    // must copy the files matching pattern to OutDir
-                    string copyDir = Path.Combine(OutDir, Path.GetFileName(CMFileInfo.Files[CMFileInfo.NumFiles - 1].FileName).Replace(".dgn", dumps == false ? "" : "\\Dumps"));
-                    if (!Directory.Exists(copyDir))
-                        Directory.CreateDirectory(copyDir);
-                    Array.ForEach(files, f => File.Copy(f, Path.Combine(copyDir, Path.GetFileName(f)), true));
-                }
+                    subDir = Path.Combine(fileOutDir, "Streams");
+
+                if (!Directory.Exists(subDir))
+                    Directory.CreateDirectory(subDir);
+                Array.ForEach(files, f => File.Copy(f, Path.Combine(subDir, Path.GetFileName(f)), true));
             }
 
             Array.ForEach(files, f => File.Delete(f));
@@ -196,6 +190,91 @@ namespace v8file.net
             }
         }
 
+        /// <summary>
+        /// Walks every element cache of the already loaded file(s) and counts the
+        /// element types that are present. Used to locate files that contain the
+        /// unpublished element types.
+        /// </summary>
+        public static void V8ScanElementTypes(StreamWriter sw)
+        {
+            var counts = new SortedDictionary<int, int>();
+            var minWords = new SortedDictionary<int, int>();
+            var maxWords = new SortedDictionary<int, int>();
+
+            for (int i = 0; i < CMFileInfo.NumFiles; i++)
+            {
+                var file = CMFileInfo.Files[i];
+
+                for (int j = 0; j < file.NumNonModelCaches; j++)
+                    V8ScanCache(file.NonModelCaches[j], counts, minWords, maxWords);
+
+                for (int j = 0; j < file.NumModels; j++)
+                {
+                    if (!file.Caches[j].Valid)
+                        continue;
+
+                    for (int k = 0; k < file.Caches[j].NumGraphicCaches; k++)
+                        V8ScanCache(file.Caches[j].GraphicCaches[k], counts, minWords, maxWords);
+
+                    for (int k = 0; k < file.Caches[j].NumControlCaches; k++)
+                        V8ScanCache(file.Caches[j].ControlCaches[k], counts, minWords, maxWords);
+                }
+            }
+
+            sw.WriteLine($"{"type",-6}{"count",8}{"minWords",10}{"maxWords",10}  name");
+            foreach (var kv in counts)
+            {
+                var ehdr = new Elm_hdr { Type = (UInt16)kv.Key };
+                sw.WriteLine($"{kv.Key,-6}{kv.Value,8}{minWords[kv.Key],10}{maxWords[kv.Key],10}  {Utils.V8GetElmType(ehdr)}");
+            }
+
+            sw.Flush();
+        }
+
+        private static void V8ScanCache(Cache cache, SortedDictionary<int, int> counts,
+            SortedDictionary<int, int> minWords, SortedDictionary<int, int> maxWords)
+        {
+            if (cache.Bytes == null)
+                return;
+
+            int size = Math.Min(cache.Size, cache.Bytes.Length);
+            if (size < 36)
+                return;
+
+            using var ms = new MemoryStream(cache.Bytes);
+            using var br = new BinaryReader(ms);
+
+            int pos = 4;
+            while (pos + Marshal.SizeOf(typeof(Elm_hdr)) - sizeof(long) <= size)
+            {
+                ms.Position = pos;
+                var ehdr = new Elm_hdr().Read(br);
+
+                int words = (int)ehdr.ElementSize;
+                if (2 * words < Marshal.SizeOf(typeof(Elm_hdr)) - sizeof(long))
+                    words = (Marshal.SizeOf(typeof(Elm_hdr)) - sizeof(long)) / 2;
+
+                if (2 * words <= 0 || 2 * words > size - pos)
+                    break;
+
+                int type = ehdr.Type;
+                if (!counts.ContainsKey(type))
+                {
+                    counts[type] = 0;
+                    minWords[type] = words;
+                    maxWords[type] = words;
+                }
+
+                counts[type]++;
+                if (words < minWords[type])
+                    minWords[type] = words;
+                if (words > maxWords[type])
+                    maxWords[type] = words;
+
+                pos += 2 * words + 4;
+            }
+        }
+
         public static int ElementType { get; set; }
         public static string ElementId { get; set; }
         public static string LevelId { get; set; }
@@ -205,7 +284,7 @@ namespace v8file.net
             SaveToDir = saveToDir;
 
             V8FileOLEStorage.V8DgnDumpProperties(sw);
-            V8ParseDgnHeader();
+            V8ParseDgnHeader(sw);
             V8Models.V8GetModelIndexInformation();
             V8Models.V8GetModelsInformation();
             V8Models.V8DumpModelInformation(sw);
@@ -236,39 +315,35 @@ namespace v8file.net
             }
         }
 
-        private static void V8ParseDgnHeader()
+        private static void V8ParseDgnHeader(StreamWriter sw = null)
         {
-            // parse Dgn~H
-            using Stream stream = new StreamReader("Dgn~H").BaseStream;
-            using BinaryReader br = new(stream);
-            // at 0x114 we have the 
-            // at 0x118 we have the 
-            // at 0x11c we have the 
+            // parse Dgn~H: the cached copy of the V8 DesignFileHeader (0x628 bytes).
+            // See DGN_Element_Property_Report.md section 11 for the offset proofs.
+            var header = new DesignHeader();
+            using (var stream = File.OpenRead("Dgn~H"))
+            using (var br = new BinaryReader(stream))
+            {
+                header.Read(br);
+            }
+            CMFileInfo.Files[0].DesignHeader = header;
 
-            // at 0x120 we have the max model id
-            br.BaseStream.Seek(0x120, SeekOrigin.Begin);
-            CMFileInfo.Files[0].HighestModelId = br.ReadInt32();
+            if (sw != null)
+            {
+                header.Dump(sw, 0);
 
-            // at 0x124 we have the default model id
-            br.BaseStream.Seek(0x124, SeekOrigin.Begin);
-            CMFileInfo.Files[0].DefaultModelId = br.ReadInt32();
-
-            // at 0x128 we have max element id
-            br.BaseStream.Seek(0x128, SeekOrigin.Begin);
-            CMFileInfo.Files[0].HighestElementId = br.ReadUInt64();
-
-            // at 0x130 we have last saved time
-            br.BaseStream.Seek(0x130, SeekOrigin.Begin);
-            CMFileInfo.Files[0].LastSavedTime = br.ReadDouble();
-
-            // at 0x138 we have
-            // at 0x13c we have
-            // at 0x140 we have
-            // at 0x308 we have
-            // at 0x310 we have
-            // at 0x314 we have
-
-            // at 0x388 we have
+                // The 20-byte prefix of the physical stream, written to disk as prefix@Dgn~H.
+                if (File.Exists("prefix@Dgn~H"))
+                {
+                    var prefix = new DgnV8HeaderPrefix();
+                    using (var stream = File.OpenRead("prefix@Dgn~H"))
+                    using (var br = new BinaryReader(stream))
+                    {
+                        prefix.Read(br);
+                    }
+                    sw.WriteLine($"> Dgn~H physical stream prefix (prefix@Dgn~H, 20 bytes)");
+                    prefix.Dump(sw, 1);
+                }
+            }
         }
 
         private static void V8DumpCaches(StreamWriter sw)
@@ -645,6 +720,9 @@ namespace v8file.net
                         case ReferenceFileElm t:
                             t.Dump(sw, level);
                             break;
+                        case ReferenceOverrideElm t:
+                            t.Dump(sw, level);
+                            break;
                         case RegAppTable t:
                             t.Dump(sw, level);
                             break;
@@ -954,7 +1032,7 @@ namespace v8file.net
                     // extended element (non-graphic) (complex)
                     107 => new ExtendedNonGraphicElm().Read(br),
                     // reference override element
-                    108 => null,
+                    108 => new ReferenceOverrideElm().Read(br),
                     // named group header
                     110 => new NamedGroupHeaderElm().Read(br),
                     // named group component

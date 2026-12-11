@@ -352,10 +352,10 @@ namespace v8file.net
         public byte[] Data;
         public bool Is3d;
 
-        // Mirrors the length calculation in v8file.cpp:
+        // V8 linkage length calculation:
         //   no User flag  -> DMRS linkage, always 4 words
         //   no Remote flag -> short linkage, mantissa + 1 words
-        //   otherwise      -> extended linkage, mantissa * 4^exponent words
+        //   otherwise      -> extended linkage, mantissa * 2^exponent words
         public static int GetTotalWordCount(LinkageHeader header)
         {
             if (header.User == 0)
