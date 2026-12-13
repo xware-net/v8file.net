@@ -12,8 +12,63 @@ namespace v8file.net
     {
         private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
         private static readonly Dictionary<UInt64, List<XAttribute>> xattributes = new();
+        private static readonly List<TagSetDefinition> tagSetDefinitions = new();
+        private static readonly Dictionary<ulong, TagSetDefinition> tagSetDefinitionsByElementId = new();
+        private static readonly HashSet<ulong> tagSetElementIds = new();
 
         public static Dictionary<ulong, List<XAttribute>> Xattributes => xattributes;
+
+        /// <summary>
+        /// Every type 39 (DGNSTORE_HDR) element whose store id is 'tSet', i.e. an
+        /// actual MicroStation tag set, in the order the elements were parsed.
+        /// Cleared by <see cref="ClearTagSetDefinitions"/> when a new file is loaded.
+        /// </summary>
+        public static List<TagSetDefinition> TagSetDefinitions => tagSetDefinitions;
+
+        /// <summary>
+        /// Looks up a registered tag set by the UniqueId of its type 39 element.
+        /// This is the id stored in a tag element's TagSetDef dependency linkage
+        /// and returned by the SDK as TagElementHandler.GetSetDefinitionID().
+        /// </summary>
+        public static bool TryGetTagSetDefinition(ulong elementId, out TagSetDefinition tagSet)
+        {
+            return tagSetDefinitionsByElementId.TryGetValue(elementId, out tagSet);
+        }
+
+        public static void ClearTagSetDefinitions()
+        {
+            tagSetDefinitions.Clear();
+            tagSetDefinitionsByElementId.Clear();
+            tagSetElementIds.Clear();
+        }
+
+        /// <summary>
+        /// Projects a parsed type 39 tag-set header into a <see cref="TagSetDefinition"/>
+        /// and appends it to <see cref="TagSetDefinitions"/>. Other type 39 store
+        /// flavors ('XMLf', 'dStr', 'MSet', ...) are not tag sets and are skipped.
+        /// </summary>
+        public static void AddTagSetDefinition(DgnStoreHdrElm elm)
+        {
+            if (elm == null || elm.TagsetId != DgnStoreHdrElm.TagsetIdTSet)
+                return;
+
+            // A type 39 element may be parsed more than once (collection pass and
+            // dump pass); register each element exactly once by its unique id.
+            if (!tagSetElementIds.Add(elm.Ehdr.UniqueId))
+                return;
+
+            tagSetDefinitions.Add(new TagSetDefinition
+            {
+                TagsetName = elm.TagsetName,
+                TagsetReportName = elm.TagsetReportName,
+                TagsetId = elm.TagsetId,
+                TagOwnerId = elm.TagOwnerId,
+                ElementId = elm.Ehdr.UniqueId,
+                TagDefinitions = elm.TagDefinitions,
+            });
+
+            tagSetDefinitionsByElementId[elm.Ehdr.UniqueId] = tagSetDefinitions[tagSetDefinitions.Count - 1];
+        }
 
         private static int FindNumCaches(string prefix)
         {
