@@ -1542,7 +1542,14 @@ namespace v8file.net
 
     public class DepLinkage : Linkage
     {
-        DependencyLinkage DependencyLinkage;
+        /// <summary>
+        /// DependencyManagerAppid.h: reference to tag set definition (0x2717).
+        /// A type 37 tag element stores this app id in its dependency linkage;
+        /// the single root is the UniqueId of the owning type 39 tag-set element.
+        /// </summary>
+        public const UInt16 DEPENDENCYAPPID_TagSetDef = 10007;
+
+        public DependencyLinkage DependencyLinkage;
 
         public DepLinkage(Linkage linkage, byte[] data)
         {
@@ -1551,6 +1558,69 @@ namespace v8file.net
             this.Data = linkage.Data;
             BinaryReader br = new(new MemoryStream(data));
             DependencyLinkage = new DependencyLinkage().Read(br);
+        }
+
+        /// <summary>
+        /// Returns the element ids stored in the root list, for the root data
+        /// types that reference elements. Other root types return an empty array.
+        /// </summary>
+        public ulong[] GetRootElementIds()
+        {
+            var type = (DependencyLinkageType)DependencyLinkage.U.F.RootDataType;
+            int count = DependencyLinkage.NRoots;
+            var ids = new List<ulong>(count);
+            switch (type)
+            {
+                case DependencyLinkageType.DEPENDENCY_DATA_TYPE_ELEM_ID:
+                    if (DependencyLinkage.Root.Elemid != null)
+                        for (int i = 0; i < count; i++)
+                            ids.Add(DependencyLinkage.Root.Elemid[i]);
+                    break;
+                case DependencyLinkageType.DEPENDENCY_DATA_TYPE_ELEM_ID_V:
+                    if (DependencyLinkage.Root.E_v != null)
+                        for (int i = 0; i < count; i++)
+                            ids.Add(DependencyLinkage.Root.E_v[i].Elemid);
+                    break;
+                case DependencyLinkageType.DEPENDENCY_DATA_TYPE_FAR_ELEM_ID:
+                    if (DependencyLinkage.Root.Far_elemid != null)
+                        for (int i = 0; i < count; i++)
+                            ids.Add(DependencyLinkage.Root.Far_elemid[i].Elemid);
+                    break;
+                case DependencyLinkageType.DEPENDENCY_DATA_TYPE_FAR_ELEM_ID_V:
+                    if (DependencyLinkage.Root.Far_e_v != null)
+                        for (int i = 0; i < count; i++)
+                            ids.Add(DependencyLinkage.Root.Far_e_v[i].S.Elemid);
+                    break;
+            }
+            return ids.ToArray();
+        }
+
+        /// <summary>
+        /// Finds the tag-set element id referenced by a DEPENDENCYAPPID_TagSetDef
+        /// dependency linkage. Returns 0 when no such linkage is present.
+        /// Cross-checked with the SDK: TagElementHandler.GetSetDefinitionID()
+        /// returns the same element id for every tag element in the test files.
+        /// </summary>
+        public static ulong FindTagSetElementId(Linkage[] linkages)
+        {
+            if (linkages == null)
+                return 0;
+
+            foreach (var linkage in linkages)
+            {
+                if (linkage == null || linkage.Type != LinkageIds.LINKAGEID_Dependency)
+                    continue;
+
+                var dependency = new DepLinkage(linkage, linkage.Data);
+                if (dependency.DependencyLinkage.AppID != DEPENDENCYAPPID_TagSetDef)
+                    continue;
+
+                var roots = dependency.GetRootElementIds();
+                if (roots.Length > 0)
+                    return roots[0];
+            }
+
+            return 0;
         }
 
         public void Dump(StreamWriter sw, int level)

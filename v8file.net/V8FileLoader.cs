@@ -15,6 +15,7 @@ namespace v8file.net
         private static readonly List<TagSetDefinition> tagSetDefinitions = new();
         private static readonly Dictionary<ulong, TagSetDefinition> tagSetDefinitionsByElementId = new();
         private static readonly HashSet<ulong> tagSetElementIds = new();
+        private static readonly Dictionary<ulong, object> nonModelElements = new();
 
         public static Dictionary<ulong, List<XAttribute>> Xattributes => xattributes;
 
@@ -40,6 +41,36 @@ namespace v8file.net
             tagSetDefinitions.Clear();
             tagSetDefinitionsByElementId.Clear();
             tagSetElementIds.Clear();
+        }
+
+        /// <summary>
+        /// Every non-model element that could be parsed into a model object
+        /// (tables, views, tag sets, ...), keyed by its element id. Non-model
+        /// caches are parsed before the graphic and control caches; keeping these
+        /// objects in memory lets graphic/control elements (and the tag resolver)
+        /// look them up by id without re-reading the cache.
+        /// </summary>
+        public static IReadOnlyDictionary<ulong, object> NonModelElements => nonModelElements;
+
+        public static void CacheNonModelElement(ulong elementId, object element)
+        {
+            if (element != null)
+                nonModelElements[elementId] = element;
+        }
+
+        public static bool TryGetNonModelElement(ulong elementId, out object element)
+        {
+            return nonModelElements.TryGetValue(elementId, out element);
+        }
+
+        public static T GetNonModelElement<T>(ulong elementId) where T : class
+        {
+            return nonModelElements.TryGetValue(elementId, out var element) ? element as T : null;
+        }
+
+        public static void ClearNonModelElements()
+        {
+            nonModelElements.Clear();
         }
 
         /// <summary>

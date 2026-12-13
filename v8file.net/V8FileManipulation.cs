@@ -165,6 +165,8 @@ namespace v8file.net
 
         public static void V8DgnLoad(string name)
         {
+            V8FileLoader.ClearTagSetDefinitions();
+            V8FileLoader.ClearNonModelElements();
             CMFileInfo.NumFiles++;
             Array.Resize(ref CMFileInfo.Files, CMFileInfo.NumFiles);
 
@@ -795,6 +797,15 @@ namespace v8file.net
 
         private static object V8ReadElementFromCache(ElementTag tag)
         {
+            // Non-model elements are parsed once, while the non-model caches are
+            // processed, and kept in V8FileLoader. Return that instance instead of
+            // parsing the same bytes again.
+            if (tag.CacheType == "NonModel" &&
+                V8FileLoader.TryGetNonModelElement(tag.ElementId, out object cached))
+            {
+                return cached;
+            }
+
             Cache cache;
             switch (tag.CacheType)
             {
@@ -813,11 +824,20 @@ namespace v8file.net
                     return null;
             }
 
+            return V8ReadElement(cache, tag.CachePos, tag.ElementHeader, tag.DisplayHeader);
+        }
+
+        /// <summary>
+        /// Parses the element that starts at <paramref name="cachePos"/> in
+        /// <paramref name="cache"/>. The header and display header have already
+        /// been read by the cache scan and are passed in so the element body can
+        /// be read from a fresh stream over the cache bytes.
+        /// </summary>
+        private static object V8ReadElement(Cache cache, int cachePos, Elm_hdr ehdr, Disp_hdr dhdr)
+        {
             using MemoryStream ms = new(cache.Bytes);
             using BinaryReader br = new(ms);
-            br.BaseStream.Seek(tag.CachePos, SeekOrigin.Begin);
-            Elm_hdr ehdr = tag.ElementHeader;
-            Disp_hdr dhdr = tag.DisplayHeader;
+            br.BaseStream.Seek(cachePos, SeekOrigin.Begin);
             if (ehdr.IsGraphics != 0)
             {
                 // graphic elements
@@ -1042,6 +1062,26 @@ namespace v8file.net
             }
         }
 
+        /// <summary>
+        /// Parses a non-model element and keeps the result in
+        /// <see cref="V8FileLoader.NonModelElements"/>. Non-model caches hold the
+        /// elements shared by every model (tables, views, tag sets, ...), so they
+        /// are parsed once while those caches are scanned and are then available
+        /// by element id to the graphic and control elements.
+        /// Complex headers are cached as well; their components are cached by
+        /// <see cref="ReadComponents"/> as those are scanned.
+        /// </summary>
+        private static void V8CacheNonModelElement(string cacheType, int cachePos, Cache cache, Elm_hdr ehdr, Disp_hdr dhdr)
+        {
+            if (!string.Equals(cacheType, "NonModel", StringComparison.Ordinal))
+                return;
+            if (ehdr.UniqueId == 0 || V8FileLoader.NonModelElements.ContainsKey(ehdr.UniqueId))
+                return;
+
+            object element = V8ReadElement(cache, cachePos, ehdr, dhdr);
+            V8FileLoader.CacheNonModelElement(ehdr.UniqueId, element);
+        }
+
         private static TreeNode FindNode(string searchKey)
         {
             //var result = Tree.Descendants().Single(d => d.Name == searchKey);
@@ -1176,6 +1216,13 @@ namespace v8file.net
                 {
                     dhdr = new Disp_hdr().Read(br);
                 }
+
+                // Non-model elements (tables, views, tag sets, ...) are shared by
+                // every model. Parse them once here, before the graphic and control
+                // caches are scanned, and keep them in V8FileLoader so later passes
+                // can look them up by element id. V8ReadElement reads from a fresh
+                // stream over the cache bytes, so this does not disturb the scan.
+                V8CacheNonModelElement(cacheType, cachePos, cache, ehdr, dhdr);
 
                 // seek to next element
                 pos += (int)(2 * ehdr.ElementSize + 4);
@@ -1345,6 +1392,10 @@ namespace v8file.net
             {
                 var cachePos = br.BaseStream.Position;
                 (ehdr, dhdr, nextComponentCount, nextPos) = ReadComponent(sw, pNode, nextPos, parentId, /*cacheType, modelNum, cacheNum,*/ cache, br, level);
+
+                // Components of a non-model element are non-model elements too
+                // (table entries, tag definitions, ...); keep them in memory.
+                V8CacheNonModelElement(cacheType, (int)cachePos, cache, ehdr, dhdr);
 
                 var Node = new TreeNode(ehdr.UniqueId.ToString("X16"))
                 {

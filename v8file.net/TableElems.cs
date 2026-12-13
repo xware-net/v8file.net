@@ -1,5 +1,6 @@
 using NLog.Filters;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 
@@ -389,12 +390,78 @@ namespace v8file.net
     public class DimStyleTableElm
     {
         public Elm_hdr Ehdr;
+        public byte[] BodyBytes = Array.Empty<byte>(); // body between Ehdr end (32 bytes) and AttrOffset start
         public Linkage[] Linkages;
+
+        // REVERSE-ENGINEERED DimensionStyle fields (from IDA decompile of DimStyleEntryHandler::_ProcessProperties @ 0x1807bc010
+        // and sub_1807AED70). The DimensionStyle object has an 8-byte vftable at offset 0 which is NOT stored in the DGN file,
+        // so file body offset = object offset - 8 in the LOW region only. This rule does NOT hold for the whole object:
+        // the property getters read object offsets up to 0x3D0 while a sampled body is only 0x2D8 bytes, so the object also
+        // holds computed/cached members. See C:\temp\v8re\dimstyle_props.csv (property id -> object offset/width/mask/shift).
+        //
+        // REA-proven accesses (object offsets including vftable):
+        //   Object+0xA8 (168): DWORD flags, bit 0x400 checked        -> File body 0xA0 (160)
+        //   Object+0x134 (308): DWORD weight                           -> File body 0x12C (300)
+        //   Object+0x138 (312): DWORD weight                           -> File body 0x130 (304)
+        //   Object+0x198 (408): WORD flags (bits 0x0008,0x0080,0x0004,0x0040) -> File body 0x190 (400)
+        //   Object+0x1A4 (420): DWORD weight/color                     -> File body 0x19C (412)
+        //   Object+0x1A8 (428): DWORD weight/color                     -> File body 0x1A0 (416)
+        //   Object+0x1B0 (432): DWORD weight                           -> File body 0x1A8 (424)
+        //   Object+0x1B4 (436): DWORD weight/color                     -> File body 0x1AC (428)
+        //   Name is NOT in body - it's a string linkage (GetName uses ExtractNamedStringLinkageByIndex index 1)
+
+        public UInt32 FlagsDword;           // body+0xA0 (tentative): DimensionStyle flags (bit 0x400 at object+0xA8)
+        public UInt32 WeightAt0x12C;        // body+0x12C (tentative): object+0x134 weight
+        public UInt32 WeightAt0x130;        // body+0x130 (tentative): object+0x138 weight
+        public UInt16 FlagsWordAt0x190;     // body+0x190 (tentative): object+0x198 WORD flags
+        public UInt32 WeightColorAt0x19C;   // body+0x19C (tentative): object+0x1A4 weight/color
+        public UInt32 WeightColorAt0x1A0;   // body+0x1A0 (tentative): object+0x1A8 weight/color
+        public UInt32 WeightAt0x1A8;        // body+0x1A8 (tentative): object+0x1B0 weight
+        public UInt32 WeightColorAt0x1AC;   // body+0x1AC (tentative): object+0x1B4 weight/color
 
         public DimStyleTableElm Read(BinaryReader br)
         {
             // read each field
             Ehdr = new Elm_hdr().Read(br);
+
+            // Capture raw body bytes between Ehdr end and AttrOffset start
+            long bodyStart = br.BaseStream.Position;
+            long attrStart = Ehdr.HeaderPosition + 2 * Ehdr.AttrOffset;
+            int bodyLen = (int)(attrStart - bodyStart);
+            if (bodyLen > 0)
+            {
+                BodyBytes = br.ReadBytes(bodyLen);
+            }
+            else
+            {
+                BodyBytes = Array.Empty<byte>();
+            }
+
+            // Parse tentative DimensionStyle fields from body
+            if (BodyBytes.Length >= 0xA4)
+            {
+                FlagsDword = BitConverter.ToUInt32(BodyBytes, 0xA0);
+            }
+            if (BodyBytes.Length >= 0x130)
+            {
+                WeightAt0x12C = BitConverter.ToUInt32(BodyBytes, 0x12C);
+                WeightAt0x130 = BitConverter.ToUInt32(BodyBytes, 0x130);
+            }
+            if (BodyBytes.Length >= 0x192)
+            {
+                FlagsWordAt0x190 = BitConverter.ToUInt16(BodyBytes, 0x190);
+            }
+            if (BodyBytes.Length >= 0x1B0)
+            {
+                WeightColorAt0x19C = BitConverter.ToUInt32(BodyBytes, 0x19C);
+                WeightColorAt0x1A0 = BitConverter.ToUInt32(BodyBytes, 0x1A0);
+                WeightAt0x1A8 = BitConverter.ToUInt32(BodyBytes, 0x1A8);
+            }
+            if (BodyBytes.Length >= 0x1B0)
+            {
+                WeightColorAt0x1AC = BitConverter.ToUInt32(BodyBytes, 0x1AC);
+            }
+
             Linkages = V8Linkages.V8GetLinkages(br, Ehdr);
             return this;
         }
@@ -404,6 +471,36 @@ namespace v8file.net
             var ident = new String(' ', 2 * level);
             sw.WriteLine($"{ident}Ehdr >");
             Ehdr.Dump(sw, level + 1);
+            if (BodyBytes.Length > 0)
+            {
+                sw.WriteLine($"{ident}BodyLength={BodyBytes.Length} (0x{BodyBytes.Length:X})");
+                sw.WriteLine($"{ident}BodyHex=");
+                for (int i = 0; i < BodyBytes.Length; i += 16)
+                {
+                    int remaining = Math.Min(16, BodyBytes.Length - i);
+                    var hex = new List<string>();
+                    var asc = new List<char>();
+                    for (int j = 0; j < remaining; j++)
+                    {
+                        hex.Add(BodyBytes[i + j].ToString("X2"));
+                        asc.Add((BodyBytes[i + j] >= 32 && BodyBytes[i + j] < 127) ? (char)BodyBytes[i + j] : '.');
+                    }
+                    sw.WriteLine($"{ident}  {i:X4}: {string.Join(" ", hex).PadRight(48)}  {new string(asc.ToArray())}");
+                }
+                if (FlagsDword != 0 || WeightAt0x12C != 0 || WeightAt0x130 != 0 || FlagsWordAt0x190 != 0 ||
+                    WeightColorAt0x19C != 0 || WeightColorAt0x1A0 != 0 || WeightAt0x1A8 != 0 || WeightColorAt0x1AC != 0)
+                {
+                    sw.WriteLine($"{ident}DimStyle Fields (TENTATIVE - from IDA REA):");
+                    sw.WriteLine($"{ident}  FlagsDword(@0xA0 body)={FlagsDword} (0x{FlagsDword:X8})");
+                    sw.WriteLine($"{ident}  WeightAt0x12C(@0x12C body)={WeightAt0x12C} (0x{WeightAt0x12C:X8})");
+                    sw.WriteLine($"{ident}  WeightAt0x130(@0x130 body)={WeightAt0x130} (0x{WeightAt0x130:X8})");
+                    sw.WriteLine($"{ident}  FlagsWord@0x190(@0x190 body)=0x{FlagsWordAt0x190:X4}");
+                    sw.WriteLine($"{ident}  WeightColor@0x19C(@0x19C body)={WeightColorAt0x19C} (0x{WeightColorAt0x19C:X8})");
+                    sw.WriteLine($"{ident}  WeightColor@0x1A0(@0x1A0 body)={WeightColorAt0x1A0} (0x{WeightColorAt0x1A0:X8})");
+                    sw.WriteLine($"{ident}  Weight@0x1A8(@0x1A8 body)={WeightAt0x1A8} (0x{WeightAt0x1A8:X8})");
+                    sw.WriteLine($"{ident}  WeightColor@0x1AC(@0x1AC body)={WeightColorAt0x1AC} (0x{WeightColorAt0x1AC:X8})");
+                }
+            }
             if (Linkages.Length > 0)
             {
                 sw.WriteLine($"{ident}Attribute Linkages > ({Linkages.Length} items)");

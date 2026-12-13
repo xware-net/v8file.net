@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -283,15 +284,156 @@ namespace v8file.net
         }
     };
 
+    /// <summary>
+    /// The 20 bytes that precede the (compressed) header payload inside the
+    /// physical top-level "Dgn~H" stream. The stream reader
+    /// (DgnPlatform5.dll sub_1803441B0) reads exactly 20 bytes into
+    /// {flags, compressionLevel, encryptionData[16]}, masks the flags with
+    /// 0xFFE1 and hashes them; the remaining bytes decompress to a
+    /// <see cref="DesignHeader"/> (0x628 bytes).
+    /// The extractor writes these 20 bytes to "prefix@Dgn~H".
+    /// </summary>
+    public struct DgnV8HeaderPrefix
+    {
+        public UInt16 Flags;                        // 0x00: masked with 0xFFE1 by the reader
+        public UInt16 CompressionLevel;             // 0x02: 4 in every corpus file
+        public byte[] EncryptionData;               // 0x04: 16 bytes, all zero when unencrypted
+
+        public void Read(BinaryReader br)
+        {
+            Flags = br.ReadUInt16();
+            CompressionLevel = br.ReadUInt16();
+            EncryptionData = br.ReadBytes(16);
+        }
+
+        public void Dump(StreamWriter sw, int level)
+        {
+            var ident = new String(' ', 2 * level);
+            sw.WriteLine($"{ident}v8hdr.Flags={Flags} (0x{Flags:X4})");
+            sw.WriteLine($"{ident}v8hdr.CompressionLevel={CompressionLevel}");
+            sw.WriteLine($"{ident}v8hdr.EncryptionData={string.Join(" ", EncryptionData.Select(b => b.ToString("X2")))}");
+        }
+    };
+
+    /// <summary>
+    /// Cached copy of the V8 <c>DesignFileHeader</c> stored in the top-level
+    /// "Dgn~H" stream (0x628 = 1576 bytes, identical in every V8 DGN). The same
+    /// structure is embedded in memory at <c>DgnFile + 0x10</c>; the file
+    /// offsets below therefore equal <c>DgnFile - 0x10</c>.
+    ///
+    /// Names and offsets are proven against DgnPlatform5.dll:
+    ///  - DgnFileHashDump prints baseRev/flags/originalFormat/primaryApplicationID/
+    ///    encryptionPrefs/revNoFmt/fileFormatMinorVersion/encryptedByFormatMinorVersion
+    ///    from exactly these offsets,
+    ///  - DgnFileIO::InitializeHeader writes major/minor/fileFormat/highestModelId/
+    ///    defaultModelId/highestElementId/fileTime,
+    ///  - the dgnFileObj_* accessor block exposes highestElementId, nextGraphicGroup,
+    ///    nextTextNode, defaultModelId and the version triple,
+    ///  - 0x110 is proven to be the default model's 3D flag by a 201-file
+    ///    differential against ModelInfoProperties.Is3D (report section 11.4).
+    /// See DGN_Element_Property_Report.md section 11.
+    /// </summary>
+    public struct DesignHeader
+    {
+        public int Length;                          // bytes actually read from Dgn~H (normally 0x628)
+
+        public UInt32 DefaultModelIs3D;             // 0x110: 1 iff the default model (see DefaultModelId) is 3D
+        public int MajorVersion;                    // 0x114: 8 in every V8 file
+        public int MinorVersion;                    // 0x118: 5/9/102/103/104/202 in the corpus
+        public int DesignFileType;                  // 0x11c: DgnFileFormatType (V8 = 2)
+        public int HighestModelId;                  // 0x120: -1 when the file has no models
+        public int DefaultModelId;                  // 0x124: 0 for most files
+        public ulong HighestElementId;              // 0x128: high-water mark for element IDs
+        public double LastSavedTime;                // 0x130: Unix milliseconds (double)
+        public uint NextGraphicGroup;               // 0x138: 1-based graphic group counter
+        public uint NextTextNode;                   // 0x13c: 1-based text node counter
+        public uint RevisionNumber;                 // 0x140: document revision counter; equals OLE SummaryInformation PID 9
+
+        public uint ModelWriteCount;                // 0x308: incremented by DgnV8FileIO::_WriteModel
+        public ushort BaseRev;                      // 0x30c: always 0 in the corpus
+        public ushort Flags;                        // 0x310: 1 normally; bit 4 set on one seed file
+        public uint OriginalFormat;                 // 0x314: DgnFileFormatType the file was created as (0 = current)
+        public uint PrimaryApplicationId;           // 0x320: 0 in the corpus
+        public uint EncryptionPrefs;                // 0x324: 0 in the corpus
+        public string RevNoFmt;                     // 0x340: 64-byte revision string, empty in the corpus
+        public ushort FileFormatMinorVersion;       // 0x388: writer clamps this to >= 1
+        public ushort EncryptedByFormatMinorVersion;// 0x38c: 0 in the corpus
+
+        public void Read(BinaryReader br)
+        {
+            var b = br.ReadBytes(0x628);
+            Length = b.Length;
+
+            DefaultModelIs3D = U32(b, 0x110);
+            MajorVersion = I32(b, 0x114);
+            MinorVersion = I32(b, 0x118);
+            DesignFileType = I32(b, 0x11c);
+            HighestModelId = I32(b, 0x120);
+            DefaultModelId = I32(b, 0x124);
+            HighestElementId = U64(b, 0x128);
+            LastSavedTime = F64(b, 0x130);
+            NextGraphicGroup = U32(b, 0x138);
+            NextTextNode = U32(b, 0x13c);
+            RevisionNumber = U32(b, 0x140);
+
+            ModelWriteCount = U32(b, 0x308);
+            BaseRev = U16(b, 0x30c);
+            Flags = U16(b, 0x310);
+            OriginalFormat = U32(b, 0x314);
+            PrimaryApplicationId = U32(b, 0x320);
+            EncryptionPrefs = U32(b, 0x324);
+            RevNoFmt = AsciiZ(b, 0x340, 64);
+            FileFormatMinorVersion = U16(b, 0x388);
+            EncryptedByFormatMinorVersion = U16(b, 0x38c);
+        }
+
+        public void Dump(StreamWriter sw, int level)
+        {
+            var ident = new String(' ', 2 * level);
+            sw.WriteLine($"{ident}> Design File Header (Dgn~H, {Length} bytes)");
+            sw.WriteLine($"{ident}  DefaultModelIs3D               = {DefaultModelIs3D} (0x110, 1 = default model is 3D)");
+            sw.WriteLine($"{ident}  MajorVersion                   = {MajorVersion} (0x114)");
+            sw.WriteLine($"{ident}  MinorVersion                   = {MinorVersion} (0x118)");
+            sw.WriteLine($"{ident}  DesignFileType                 = {DesignFileType} ({(DgnFileFormatType)DesignFileType}) (0x11c)");
+            sw.WriteLine($"{ident}  HighestModelId                 = {HighestModelId} (0x120)");
+            sw.WriteLine($"{ident}  DefaultModelId                 = {DefaultModelId} (0x124)");
+            sw.WriteLine($"{ident}  HighestElementId               = {HighestElementId} (0x128)");
+            sw.WriteLine($"{ident}  LastSavedTime                  = {Utils.V8BentleyTime(LastSavedTime)} (0x130)");
+            sw.WriteLine($"{ident}  NextGraphicGroup               = {NextGraphicGroup} (0x138)");
+            sw.WriteLine($"{ident}  NextTextNode                   = {NextTextNode} (0x13c)");
+            sw.WriteLine($"{ident}  RevisionNumber                 = {RevisionNumber} (0x140, OLE SummaryInformation RevisionNumber)");
+            sw.WriteLine($"{ident}  ModelWriteCount                = {ModelWriteCount} (0x308)");
+            sw.WriteLine($"{ident}  BaseRev                        = {BaseRev} (0x30c)");
+            sw.WriteLine($"{ident}  Flags                          = 0x{Flags:X4} (0x310)");
+            sw.WriteLine($"{ident}  OriginalFormat                 = {OriginalFormat} ({(DgnFileFormatType)OriginalFormat}) (0x314)");
+            sw.WriteLine($"{ident}  PrimaryApplicationId           = {PrimaryApplicationId} (0x320)");
+            sw.WriteLine($"{ident}  EncryptionPrefs                = {EncryptionPrefs} (0x324)");
+            sw.WriteLine($"{ident}  RevNoFmt                       = \"{RevNoFmt}\" (0x340)");
+            sw.WriteLine($"{ident}  FileFormatMinorVersion         = {FileFormatMinorVersion} (0x388)");
+            sw.WriteLine($"{ident}  EncryptedByFormatMinorVersion  = {EncryptedByFormatMinorVersion} (0x38c)");
+        }
+
+        private static UInt32 U32(byte[] b, int o) => o >= 0 && o + 4 <= b.Length ? BitConverter.ToUInt32(b, o) : 0;
+        private static UInt16 U16(byte[] b, int o) => o >= 0 && o + 2 <= b.Length ? BitConverter.ToUInt16(b, o) : (UInt16)0;
+        private static Int32 I32(byte[] b, int o) => o >= 0 && o + 4 <= b.Length ? BitConverter.ToInt32(b, o) : 0;
+        private static UInt64 U64(byte[] b, int o) => o >= 0 && o + 8 <= b.Length ? BitConverter.ToUInt64(b, o) : 0;
+        private static double F64(byte[] b, int o) => o >= 0 && o + 8 <= b.Length ? BitConverter.ToDouble(b, o) : 0.0;
+
+        private static string AsciiZ(byte[] b, int o, int max)
+        {
+            if (o < 0 || o >= b.Length)
+                return string.Empty;
+            int end = o;
+            while (end < b.Length && end < o + max && b[end] != 0)
+                end++;
+            return System.Text.Encoding.ASCII.GetString(b, o, end - o);
+        }
+    };
+
     public struct DgnFileObj
     {
         public string FileName;
-        public int MajorVersion;
-        public int MinorVersion;
-        public int HighestModelId;
-        public int DefaultModelId;
-        public ulong HighestElementId;
-        public double LastSavedTime;
+        public DesignHeader DesignHeader;
         public int NumModels;                       // number of models in file
         public ModelInfo[] Models;                  // models in file
         public ModelIndex ModelIndex;               // model index in file
@@ -983,7 +1125,12 @@ namespace v8file.net
             Dummy2 = br.ReadUInt32();
             Dummy3 = br.ReadUInt32();
             Dummy4 = br.ReadUInt32();
-            NumFaces = (2 * Ehdr.AttrOffset - 0x78) / (4 * sizeof(UInt32));
+            // IDA: MatrixHeaderUtils::Read(vector<int>) reads *((int*)element + 27)
+            // ints from element+120.  That count is the dword at 0x6C (Dummy2).
+            // FaceIndexes consumes four ints per face.  Clamp to the space before
+            // the 4-byte linkage terminator at 2*AttrOffset.
+            int maxFaces = Math.Max(0, (int)(2 * Ehdr.AttrOffset - 124) / (4 * sizeof(UInt32)));
+            NumFaces = (UInt32)Math.Min((long)Dummy2 / 4, maxFaces);
             Faces = new FaceIndexes[NumFaces];
             for (int i = 0; i < NumFaces; i++)
             {
@@ -1069,6 +1216,7 @@ namespace v8file.net
         public UInt32 Dummy2;
         public UInt32 Dummy3;
         public UInt32 Dummy4;
+        public double[] Values;
         // TODO
         public Linkage[] Linkages;
 
@@ -1086,6 +1234,18 @@ namespace v8file.net
             Dummy2 = br.ReadUInt32();
             Dummy3 = br.ReadUInt32();
             Dummy4 = br.ReadUInt32();
+
+            // IDA: MatrixHeaderUtils::Read(vector<double>) reads *((int*)element + 27)
+            // doubles from element+120.  That count is the dword at 0x6C (Dummy2).
+            // The element ends with a 4-byte linkage terminator before the linkage area.
+            int maxValues = Math.Max(0, (int)(2 * Ehdr.AttrOffset - 124) / sizeof(double));
+            int valueCount = (int)Math.Min((long)Dummy2, maxValues);
+            Values = new double[valueCount];
+            for (int i = 0; i < valueCount; i++)
+            {
+                Values[i] = br.ReadDouble();
+            }
+
             Linkages = V8Linkages.V8GetLinkages(br, Ehdr);
             return this;
         }
@@ -1125,6 +1285,13 @@ namespace v8file.net
                 sw.WriteLine("!!!!!!!!!!!!!!!!!%");
                 sw.WriteLine($"{ident}Dummy4={Dummy4}");
                 Debugger.Break();
+            }
+
+            sw.WriteLine($"{ident}ValueCount={Values.Length}");
+            for (int i = 0; i < Values.Length; i += 4)
+            {
+                var values = string.Join(" ", Values.Skip(i).Take(4).Select(v => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture)));
+                sw.WriteLine($"{ident}Values[{i}..{Math.Min(i + 3, Values.Length - 1)}]={values}");
             }
 
             if (Linkages.Length > 0)
@@ -1210,14 +1377,35 @@ namespace v8file.net
     public struct NamedGroupHeaderElm
     {
         public Elm_hdr Ehdr;
-        // TODO
+        // 0x20/0x24: reserved by the named-group allocator
+        public UInt32 Reserved20;
+        public UInt32 Reserved24;
+        // 0x28: NamedGroupFlags (low 6 bits)
+        public UInt32 Flags;
+        // 0x2C: default NamedGroupMemberFlags (low 6 bits)
+        public UInt32 DefaultMemberFlags;
+        // 0x30: NamedGroup::ContainsGroups; 0x32 has no SDK getter
+        public UInt16 ContainsGroups;
+        public UInt16 Bool0x32;
+        public string Name;
+        public string Description;
+        public string GroupType;
         public Linkage[] Linkages;
 
         public NamedGroupHeaderElm Read(BinaryReader br)
         {
             // read each field
             Ehdr = new Elm_hdr().Read(br);
+            Reserved20 = br.ReadUInt32();
+            Reserved24 = br.ReadUInt32();
+            Flags = br.ReadUInt32();
+            DefaultMemberFlags = br.ReadUInt32();
+            ContainsGroups = br.ReadUInt16();
+            Bool0x32 = br.ReadUInt16();
             Linkages = V8Linkages.V8GetLinkages(br, Ehdr);
+            Name = V8Linkages.V8GetStringLinkage(Linkages, LinkageKeyValuesString.STRING_LINKAGE_KEY_NamedGroupName);
+            Description = V8Linkages.V8GetStringLinkage(Linkages, LinkageKeyValuesString.STRING_LINKAGE_KEY_NamedGroupDescription);
+            GroupType = V8Linkages.V8GetStringLinkage(Linkages, LinkageKeyValuesString.STRING_LINKAGE_KEY_NamedGroupType);
             return this;
         }
 
@@ -1225,6 +1413,16 @@ namespace v8file.net
         {
             var ident = new String(' ', 2 * level);
             sw.WriteLine($"{ident}Ehdr >");
+            Ehdr.Dump(sw, level + 1);
+            sw.WriteLine($"{ident}Reserved20=0x{Reserved20:X8}");
+            sw.WriteLine($"{ident}Reserved24=0x{Reserved24:X8}");
+            sw.WriteLine($"{ident}Flags=0x{Flags:X8}");
+            sw.WriteLine($"{ident}DefaultMemberFlags=0x{DefaultMemberFlags:X8}");
+            sw.WriteLine($"{ident}ContainsGroups={ContainsGroups}");
+            sw.WriteLine($"{ident}Bool0x32={Bool0x32}");
+            sw.WriteLine($"{ident}Name=\"{Name}\"");
+            sw.WriteLine($"{ident}Description=\"{Description}\"");
+            sw.WriteLine($"{ident}GroupType=\"{GroupType}\"");
             if (Linkages.Length > 0)
             {
                 sw.WriteLine($"{ident}Attribute Linkages > ({Linkages.Length} items)");
@@ -1251,7 +1449,8 @@ namespace v8file.net
     public struct NamedGroupComponentElm
     {
         public Elm_hdr Ehdr;
-        // TODO
+        // Fixed part is only the 32-byte element header. The attribute area
+        // holds a dependency linkage with key 512 (see sub_1801DAA90).
         public Linkage[] Linkages;
 
         public NamedGroupComponentElm Read(BinaryReader br)
@@ -1266,6 +1465,7 @@ namespace v8file.net
         {
             var ident = new String(' ', 2 * level);
             sw.WriteLine($"{ident}Ehdr >");
+            Ehdr.Dump(sw, level + 1);
             if (Linkages.Length > 0)
             {
                 sw.WriteLine($"{ident}Attribute Linkages > ({Linkages.Length} items)");
@@ -1289,33 +1489,52 @@ namespace v8file.net
         }
     }
 
-    public class DgnStoreHdrElm        // 39 (0x27)
+    public struct ReferenceOverrideElm
     {
-        private const uint TagsetIdTSet = 0x74536574;   // 'tSet' as little-endian UInt32
-        private const uint TagIdBsiTagset = 0x00000f81;
-
         public Elm_hdr Ehdr;
-        public UInt32 Dummy1;       // 0x20
-        public UInt32 Dummy2;       // 0x24
-        public UInt32 TagsetId;     // 0x28     // 'tSet' = 0x74536574
-        public UInt32 TagIdBsi;     // 0x2C     // 0x00000f81
+        // 0x20: not written by sub_18006DF00; observed 0 or 8
+        public UInt32 Unknown20;
+        // 0x24: written as 1 by sub_18006DF00
+        public UInt32 Unknown24;
+        // 0x28..: zero-terminated qword parent attachment IDs (max 19 entries)
+        // (sub_18006DF00 rejects nesting depth >= 20)
+        public UInt64[] ParentIds;
+        // MSElementDescr dwords 68..71 are element offsets 0xC8..0xD4.
+        public UInt32 OverrideMask1;
+        public UInt32 OverrideValue1;
+        public UInt32 OverrideMask2;
+        public UInt32 OverrideValue2;
+        public Linkage[] Linkages;
 
-        public string TagsetName;
-        public Linkage[] Linkages = Array.Empty<Linkage>();
-
-        public DgnStoreHdrElm Read(BinaryReader br)
+        public ReferenceOverrideElm Read(BinaryReader br)
         {
             Ehdr = new Elm_hdr().Read(br);
-            Dummy1 = br.ReadUInt32();
-            Dummy2 = br.ReadUInt32();
-            TagsetId = br.ReadUInt32();
-            TagIdBsi = br.ReadUInt32();
-            if ((TagsetId == TagsetIdTSet) && (TagIdBsi == TagIdBsiTagset))
+            Unknown20 = br.ReadUInt32();
+            Unknown24 = br.ReadUInt32();
+
+            var parentIds = new List<UInt64>();
+            long bodyEnd = Ehdr.HeaderPosition + 2L * Ehdr.AttrOffset;
+            // 19 IDs occupy 0x28..0xBF; 0xC8 begins the override mask words.
+            long idEnd = Math.Min(Ehdr.HeaderPosition + 0xC0, bodyEnd);
+            for (long pos = Ehdr.HeaderPosition + 0x28; pos + 8 <= idEnd; pos += 8)
             {
-                // this is a tagset header, read the tagset definition and linkages to get the tagset name
-                Linkages = V8Linkages.V8GetLinkages(br, Ehdr);
-                TagsetName = V8Linkages.V8GetStringLinkage(Linkages, LinkageKeyValuesString.STRING_LINKAGE_KEY_Name);
+                br.BaseStream.Seek(pos, SeekOrigin.Begin);
+                ulong id = br.ReadUInt64();
+                if (id == 0)
+                    break;
+                parentIds.Add(id);
             }
+            ParentIds = parentIds.ToArray();
+
+            if (Ehdr.HeaderPosition + 0xD8 <= bodyEnd)
+            {
+                br.BaseStream.Seek(Ehdr.HeaderPosition + 0xC8, SeekOrigin.Begin);
+                OverrideMask1 = br.ReadUInt32();
+                OverrideValue1 = br.ReadUInt32();
+                OverrideMask2 = br.ReadUInt32();
+                OverrideValue2 = br.ReadUInt32();
+            }
+            Linkages = V8Linkages.V8GetLinkages(br, Ehdr);
             return this;
         }
 
@@ -1324,9 +1543,332 @@ namespace v8file.net
             var ident = new String(' ', 2 * level);
             sw.WriteLine($"{ident}Ehdr >");
             Ehdr.Dump(sw, level + 1);
+            sw.WriteLine($"{ident}Unknown20=0x{Unknown20:X8}");
+            sw.WriteLine($"{ident}Unknown24={Unknown24}");
+            for (int i = 0; i < ParentIds.Length; i++)
+            {
+                sw.WriteLine($"{ident}ParentIds[{i}]=0x{ParentIds[i]:X16}");
+            }
+            sw.WriteLine($"{ident}OverrideMask1=0x{OverrideMask1:X8}");
+            sw.WriteLine($"{ident}OverrideValue1=0x{OverrideValue1:X8}");
+            sw.WriteLine($"{ident}OverrideMask2=0x{OverrideMask2:X8}");
+            sw.WriteLine($"{ident}OverrideValue2=0x{OverrideValue2:X8}");
+            if (Linkages.Length > 0)
+            {
+                sw.WriteLine($"{ident}Attribute Linkages > ({Linkages.Length} items)");
+                for (int i = 0; i < Linkages.Length; i++)
+                {
+                    Linkages[i].LinkageDump(sw, level + 1);
+                }
+            }
+            if (V8FileLoader.Xattributes.ContainsKey(Ehdr.UniqueId))
+            {
+                var xattributes = V8FileLoader.Xattributes[Ehdr.UniqueId];
+                if (xattributes != null)
+                {
+                    sw.WriteLine($"{ident}XAttribute Linkages > ({xattributes.Count} items)");
+                    foreach (var xattribute in xattributes)
+                    {
+                        xattribute.Dump(sw, level + 1);
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// SDK-proven helpers for the tag type and tag property masks.
+    /// </summary>
+    internal static class TagUtils
+    {
+        public static string GetTagTypeName(UInt16 tagType)
+        {
+            return tagType switch
+            {
+                (UInt16)TagType.MS_TAGTYPE_CHAR => "CHAR",
+                (UInt16)TagType.MS_TAGTYPE_SINT => "SINT",
+                (UInt16)TagType.MS_TAGTYPE_LINT => "LINT",
+                (UInt16)TagType.MS_TAGTYPE_DOUBLE => "DOUBLE",
+                (UInt16)TagType.MS_TAGTYPE_BINARY => "BINARY",
+                (UInt16)TagType.MS_TAGTYPE_WCHAR => "WCHAR",
+                _ => "UNKNOWN",
+            };
+        }
+
+        public static string DecodePropertiesMask(UInt16 mask)
+        {
+            if (mask == 0) return "none";
+
+            var names = new List<string>();
+            if ((mask & (UInt16)TagProperty.TAG_PROP_DISPOFF) != 0) names.Add(nameof(TagProperty.TAG_PROP_DISPOFF));
+            if ((mask & (UInt16)TagProperty.TAG_PROP_DEF) != 0) names.Add(nameof(TagProperty.TAG_PROP_DEF));
+            if ((mask & (UInt16)TagProperty.TAG_PROP_CONF) != 0) names.Add(nameof(TagProperty.TAG_PROP_CONF));
+            if ((mask & (UInt16)TagProperty.TAG_PROP_CONST) != 0) names.Add(nameof(TagProperty.TAG_PROP_CONST));
+
+            UInt16 unknown = (UInt16)(mask & ~(UInt16)0x000F);
+            if (unknown != 0) names.Add($"0x{unknown:X4}");
+
+            return string.Join("|", names);
+        }
+
+        /// <summary>
+        /// Decode the serialized value bytes using the stored TagType.
+        /// CHAR/WCHAR are decoded up to the first NUL; numeric and binary
+        /// values use the raw bytes.
+        /// </summary>
+        public static string DecodeValue(UInt16 tagType, byte[] bytes)
+        {
+            if (bytes == null || bytes.Length == 0) return string.Empty;
+
+            switch (tagType)
+            {
+                case (UInt16)TagType.MS_TAGTYPE_CHAR:
+                    {
+                        int n = Array.IndexOf(bytes, (byte)0);
+                        if (n < 0) n = bytes.Length;
+                        return System.Text.Encoding.ASCII.GetString(bytes, 0, n);
+                    }
+                case (UInt16)TagType.MS_TAGTYPE_WCHAR:
+                    {
+                        int n = 0;
+                        while (n + 1 < bytes.Length && !(bytes[n] == 0 && bytes[n + 1] == 0)) n += 2;
+                        return System.Text.Encoding.Unicode.GetString(bytes, 0, n);
+                    }
+                case (UInt16)TagType.MS_TAGTYPE_SINT:
+                    return bytes.Length >= 2 ? BitConverter.ToInt16(bytes, 0).ToString() : string.Empty;
+                case (UInt16)TagType.MS_TAGTYPE_LINT:
+                    return bytes.Length >= 4 ? BitConverter.ToInt32(bytes, 0).ToString() : string.Empty;
+                case (UInt16)TagType.MS_TAGTYPE_DOUBLE:
+                    return bytes.Length >= 8
+                        ? BitConverter.ToDouble(bytes, 0).ToString("R", System.Globalization.CultureInfo.InvariantCulture)
+                        : string.Empty;
+                case (UInt16)TagType.MS_TAGTYPE_BINARY:
+                    return BitConverter.ToString(bytes).Replace('-', ' ');
+                default:
+                    return BitConverter.ToString(bytes).Replace('-', ' ');
+            }
+        }
+
+        /// <summary>
+        /// Decode the default value stored inside a tag-set definition record.
+        /// This differs from an inline tag value (see <see cref="DecodeValue"/>):
+        /// a DOUBLE default is serialized as a legacy little-endian 8-byte value
+        /// whose first two 16-bit words are swapped, then read as an IEEE single
+        /// and divided by four. Proven against the old v8file reader and by a
+        /// DOUBLE default of 1.5 that is stored as C0 40 00 00 00 00 00 00
+        /// (swap -> 00 00 C0 40 -> 6.0f -> /4 -> 1.5).
+        /// </summary>
+        public static string DecodeTagDefinitionDefaultValue(UInt16 tagType, byte[] bytes)
+        {
+            if (tagType == (UInt16)TagType.MS_TAGTYPE_DOUBLE && bytes != null && bytes.Length >= 8)
+            {
+                // Swap the first two 16-bit words, then read the result as a
+                // single-precision float. The stored value is four times the
+                // real default because the legacy writer scaled it.
+                byte[] swapped = new byte[4]
+                {
+                    bytes[2], bytes[3], bytes[0], bytes[1]
+                };
+                // The scaled single is the stored representation; keep it in
+                // float so the text matches the SDK's GetDoubleValue view
+                // instead of exposing the widened binary noise.
+                float value = BitConverter.ToSingle(swapped, 0) / 4.0f;
+                // Seven significant digits is the round-trip precision of the
+                // single-precision source; "R" would expose widened noise.
+                return value.ToString("G7", System.Globalization.CultureInfo.InvariantCulture);
+            }
+
+            return DecodeValue(tagType, bytes);
+        }
+    }
+
+    public class TagDefinition
+    {
+        public UInt16 Id;           // tag definition id, matches the id stored at 0xD0 in a type 37 tag
+        public string Name;         // NUL-terminated tag name
+        public string Prompt;       // NUL-terminated prompt
+        public UInt16 TagType;      // 0x00: TagType (MS_TAGTYPE_CHAR/SINT/LINT/DOUBLE/BINARY/WCHAR)
+        public UInt16 DefaultValueLength; // 0x02: byte length of the serialized default value
+        public UInt16 PropertiesMask;     // 0x04: TagProperty bit mask (DISPOFF/DEF/CONF/CONST)
+        public byte Unknown;        // 0x06: 0 in every sample
+        public byte[] DefaultValueBytes = Array.Empty<byte>();
+        public string DefaultValue; // decoded default tag value
+
+        public void Dump(StreamWriter sw, int level)
+        {
+            var ident = new String(' ', 2 * level);
+            sw.WriteLine($"{ident}TagDefinition >");
+            sw.WriteLine($"{ident}  Id={Id}");
+            sw.WriteLine($"{ident}  Name={Name}");
+            sw.WriteLine($"{ident}  Prompt={Prompt}");
+            sw.WriteLine($"{ident}  TagType={TagType} ({TagUtils.GetTagTypeName(TagType)})");
+            sw.WriteLine($"{ident}  PropertiesMask=0x{PropertiesMask:X4} ({TagUtils.DecodePropertiesMask(PropertiesMask)})");
+            sw.WriteLine($"{ident}  DefaultValueLength={DefaultValueLength}");
+            sw.WriteLine($"{ident}  DefaultValue=\"{DefaultValue}\"");
+        }
+    }
+
+    /// <summary>
+    /// A type 39 (DGNSTORE_HDR / TagSet) element projected into a flat record.
+    /// Built while a type 39 element is parsed and registered in
+    /// <see cref="V8FileLoader.TagSetDefinitions"/>.
+    /// </summary>
+    public struct TagSetDefinition
+    {
+        public string TagsetName;
+        public string TagsetReportName;
+        public UInt32 TagsetId;
+        public UInt32 TagOwnerId;
+        public UInt64 ElementId;        // UniqueId of the type 39 element; referenced by tag dependency linkages
+        public List<TagDefinition> TagDefinitions;
+
+        /// <summary>
+        /// Returns the definition with the given id, or null. Type 37 tag elements
+        /// store this id at 0xD0 (TagDefinitionId).
+        /// </summary>
+        public TagDefinition FindDefinition(UInt16 definitionId)
+        {
+            if (TagDefinitions == null)
+                return null;
+
+            for (int i = 0; i < TagDefinitions.Count; i++)
+            {
+                if (TagDefinitions[i].Id == definitionId)
+                    return TagDefinitions[i];
+            }
+
+            return null;
+        }
+    }
+
+    public class DgnStoreHdrElm        // 39 (0x27)
+    {
+        public const uint TagsetIdTSet = 0x74536574;   // 'tSet' as little-endian UInt32
+
+        public Elm_hdr Ehdr;
+        public UInt32 Dummy1;       // 0x20     // unknown (0 in every sample)
+        public UInt32 Dummy2;       // 0x24     // unknown (0 in every sample)
+        public UInt32 TagsetId;     // 0x28     // 'tSet' = 0x74536574
+        public UInt32 TagOwnerId;   // 0x2C     // DgnTagSetSpec::ownerId / DgnStoreHdrHandler::GetDgnStoreIds dgnStoreId
+        public UInt32 Dummy3;       // 0x30     // per-definition-content id/hash; purpose not yet proven
+        public UInt32 DefinitionsLength;  // 0x34   // byte length of the definition records
+        public UInt32 DefinitionsLength2; // 0x38   // duplicate of 0x34 in every sample
+
+        public string TagsetName;
+        public string TagsetReportName;
+        public List<TagDefinition> TagDefinitions = new();
+        public Linkage[] Linkages = Array.Empty<Linkage>();
+
+        public DgnStoreHdrElm Read(BinaryReader br)
+        {
+            Ehdr = new Elm_hdr().Read(br);
+            Dummy1 = br.ReadUInt32();
+            Dummy2 = br.ReadUInt32();
+            TagsetId = br.ReadUInt32();
+            TagOwnerId = br.ReadUInt32();
+            if (TagsetId == TagsetIdTSet)
+            {
+                Dummy3 = br.ReadUInt32();
+                DefinitionsLength = br.ReadUInt32();
+                DefinitionsLength2 = br.ReadUInt32();
+
+                // The tag definitions follow the fixed header at 0x3C and run up to the
+                // attribute area. Each record is: name\0, u16 id, prompt\0, u16 tagType,
+                // u16 valueSize, u16 propsMask, u8 unknown, value bytes (optionally NUL
+                // terminated). Proven with the SDK's DgnTagDefinition/DgnTagValue and by
+                // creating tag sets whose propsMask/tagType/value are known.
+                // A tag element's dependency linkage roots at this DGNSTORE_HDR element,
+                // and the u16 at 0xD0 in that tag matches one of these ids.
+                long defsStart = br.BaseStream.Position;
+                long attrStart = Ehdr.HeaderPosition + 2 * Ehdr.AttrOffset;
+                int avail = (int)Math.Max(0, attrStart - defsStart);
+                if (DefinitionsLength > 0 && DefinitionsLength <= (uint)avail)
+                {
+                    byte[] buf = br.ReadBytes((int)DefinitionsLength);
+                    ParseTagDefinitions(buf);
+                }
+
+                // this is a tagset header, read the linkages for the set and report names
+                Linkages = V8Linkages.V8GetLinkages(br, Ehdr);
+                TagsetName = V8Linkages.V8GetStringLinkage(Linkages, LinkageKeyValuesString.STRING_LINKAGE_KEY_Name);
+                TagsetReportName = V8Linkages.V8GetStringLinkage(Linkages, LinkageKeyValuesString.STRING_LINKAGE_KEY_ReportName);
+            }
+
+            V8FileLoader.AddTagSetDefinition(this);
+            return this;
+        }
+
+        private void ParseTagDefinitions(byte[] buf)
+        {
+            int p = 0;
+            while (p < buf.Length)
+            {
+                int z = Array.IndexOf(buf, (byte)0, p);
+                if (z <= p) break;
+                string name = System.Text.Encoding.ASCII.GetString(buf, p, z - p);
+                p = z + 1;
+                if (p + 2 > buf.Length) break;
+                UInt16 id = BitConverter.ToUInt16(buf, p);
+                p += 2;
+                z = Array.IndexOf(buf, (byte)0, p);
+                if (z < 0) break;
+                string prompt = System.Text.Encoding.ASCII.GetString(buf, p, z - p);
+                p = z + 1;
+
+                // tail: u16 tagType, u16 valueSize, u16 propsMask, u8 unknown, value bytes.
+                // valueSize is the DgnTagValue size in bytes. Depending on how the value
+                // was authored it may or may not include the trailing NUL, so consume one
+                // optional NUL after the value (a tag name can never start with NUL).
+                if (p + 7 > buf.Length) break;
+                UInt16 tagType = BitConverter.ToUInt16(buf, p);
+                UInt16 valueLength = BitConverter.ToUInt16(buf, p + 2);
+                UInt16 propsMask = BitConverter.ToUInt16(buf, p + 4);
+                byte unknown = buf[p + 6];
+                p += 7;
+                if (valueLength > (uint)(buf.Length - p)) break;
+                byte[] valueBytes = new byte[valueLength];
+                Array.Copy(buf, p, valueBytes, 0, valueLength);
+                p += valueLength;
+                if (p < buf.Length && buf[p] == 0) p++; // optional trailing NUL
+                string defaultValue = TagUtils.DecodeTagDefinitionDefaultValue(tagType, valueBytes);
+
+                TagDefinitions.Add(new TagDefinition
+                {
+                    Id = id,
+                    Name = name,
+                    Prompt = prompt,
+                    TagType = tagType,
+                    DefaultValueLength = valueLength,
+                    PropertiesMask = propsMask,
+                    Unknown = unknown,
+                    DefaultValueBytes = valueBytes,
+                    DefaultValue = defaultValue,
+                });
+            }
+        }
+
+        public void Dump(StreamWriter sw, int level)
+        {
+            var ident = new String(' ', 2 * level);
+            sw.WriteLine($"{ident}Ehdr >");
+            Ehdr.Dump(sw, level + 1);
             sw.WriteLine($"{ident}TagsetId='{new string(BitConverter.GetBytes(TagsetId).Reverse().Select(b => (char)b).ToArray())}'");
-            sw.WriteLine($"{ident}TagIdBsi={TagIdBsi} ({TagIdBsi:X8})");
+            sw.WriteLine($"{ident}TagOwnerId={TagOwnerId} ({TagOwnerId:X8})");
             sw.WriteLine($"{ident}TagsetName={TagsetName}");
+            sw.WriteLine($"{ident}TagsetReportName={TagsetReportName}");
+            if (DefinitionsLength > 0 || DefinitionsLength2 > 0)
+            {
+                sw.WriteLine($"{ident}DefinitionsLength={DefinitionsLength}");
+                sw.WriteLine($"{ident}DefinitionsLength2={DefinitionsLength2}");
+            }
+            if (TagDefinitions.Count > 0)
+            {
+                sw.WriteLine($"{ident}TagsetDefinitions > ({TagDefinitions.Count} items, {DefinitionsLength} bytes)");
+                foreach (var tagDefinition in TagDefinitions)
+                {
+                    tagDefinition.Dump(sw, level + 1);
+                }
+            }
 
             if (Linkages.Length > 0)
             {
@@ -1372,8 +1914,9 @@ namespace v8file.net
         public UInt32 Dummy15;  // 0x9c
         public DPoint3d Origin; // 0xa0
         public DPoint3d Offset; // 0xb8
-        public UInt16 Dummy16;  // 0xd0
-        public UInt16 Dummy17;  // 0xd2
+        public UInt16 TagDefinitionId;  // 0xd0, definition id inside the tag set
+        public UInt16 TagType;  // 0xd2, TagType (MS_TAGTYPE_*); proven by changing a CHAR tag to LINT through the SDK (1 -> 3)
+        public UInt64 TagSetElementId; // resolved from the DEPENDENCYAPPID_TagSetDef (0x2717) dependency linkage
         public UInt32 Dummy18;  // 0xd4
         public UInt32 Dummy19;  // 0xd8
         public UInt32 Dummy20;  // 0xdc
@@ -1390,9 +1933,10 @@ namespace v8file.net
         public UInt32 FontNumber;  // 0x12c     
         public UInt32 Dummy30;  // 0x130    
         public UInt32 Dummy31;  // 0x134    
-        public UInt32 Dummy32;  // 0x138    
+        public UInt32 ValueLength;  // 0x138, byte length of the inline tag value    
         public UInt32 Dummy33;  // 0x13c    
-        public string Value;    // 0x140
+        public byte[] ValueBytes;   // 0x140, raw inline tag value
+        public string Value;    // decoded from ValueBytes using TagType
 
         public Linkage[] Linkages;
 
@@ -1418,8 +1962,8 @@ namespace v8file.net
             Dummy15 = br.ReadUInt32();
             Origin = new DPoint3d().Read(br);
             Offset = new DPoint3d().Read(br);
-            Dummy16 = br.ReadUInt16();
-            Dummy17 = br.ReadUInt16();
+            TagDefinitionId = br.ReadUInt16();
+            TagType = br.ReadUInt16();
             Dummy18 = br.ReadUInt32();
             Dummy19 = br.ReadUInt32();
             Dummy20 = br.ReadUInt32();
@@ -1440,11 +1984,72 @@ namespace v8file.net
             FontNumber = br.ReadUInt32();
             Dummy30 = br.ReadUInt32();
             Dummy31 = br.ReadUInt32();
-            Dummy32 = br.ReadUInt32();
+            ValueLength = br.ReadUInt32();
             Dummy33 = br.ReadUInt32();
+
+            // The tag value is stored inline immediately after Dummy33.
+            // ValueLength holds its byte length; the dumper proved this by renaming
+            // a tag through the MicroStation SDK (length 1 -> 9, bytes at 0x140
+            // became "Zq7x9K2p\0"). TagType (0xD2) selects how the bytes are decoded.
+            int valueStart = (int)br.BaseStream.Position;
+            int attributeStart = (int)(Ehdr.HeaderPosition + 2 * Ehdr.AttrOffset);
+            int valueRoom = attributeStart - valueStart;
+            if (ValueLength > 0 && ValueLength <= (uint)valueRoom && valueRoom > 0)
+            {
+                ValueBytes = br.ReadBytes((int)ValueLength);
+            }
+            else
+            {
+                ValueBytes = Array.Empty<byte>();
+            }
+            Value = TagUtils.DecodeValue(TagType, ValueBytes);
+
             Linkages = V8Linkages.V8GetLinkages(br, Ehdr);
+
+            // The owning tag set is recorded as a dependency linkage with app id
+            // 10007 (DEPENDENCYAPPID_TagSetDef); its root is the type 39 element id.
+            TagSetElementId = DepLinkage.FindTagSetElementId(Linkages);
             return this;
         }
+
+        /// <summary>The tag set this tag belongs to, if it has been parsed.</summary>
+        public bool TryGetTagSetDefinition(out TagSetDefinition tagSet)
+        {
+            return V8FileLoader.TryGetTagSetDefinition(TagSetElementId, out tagSet);
+        }
+
+        /// <summary>
+        /// The tag definition referenced by <see cref="TagDefinitionId"/> inside
+        /// the owning tag set, or null when the set/definition is not available.
+        /// </summary>
+        public TagDefinition ResolvedTagDefinition
+        {
+            get
+            {
+                if (!TryGetTagSetDefinition(out var tagSet))
+                    return null;
+                return tagSet.FindDefinition(TagDefinitionId);
+            }
+        }
+
+        /// <summary>
+        /// The value this tag element actually displays: the inline value stored
+        /// at 0x140 when the element carries one (ValueLength &gt; 0), otherwise
+        /// the default value from its tag definition. This matches the SDK note
+        /// on ITagCreateData::SetAttributeValue ("by default, the value comes
+        /// from the default value of tag in the tagset").
+        /// </summary>
+        public string EffectiveValue
+        {
+            get
+            {
+                if (ValueLength > 0)
+                    return Value;
+                return ResolvedTagDefinition?.DefaultValue ?? string.Empty;
+            }
+        }
+
+        public bool UsesDefaultValue => ValueLength == 0;
 
         public void Dump(StreamWriter sw, int level)
         {
@@ -1472,8 +2077,8 @@ namespace v8file.net
             Origin.Dump(sw, level + 1);
             sw.WriteLine($"{ident}Offset >");
             Offset.Dump(sw, level + 1);
-            sw.WriteLine($"{ident}Dummy16={Dummy16}");
-            sw.WriteLine($"{ident}Dummy17={Dummy17}");
+            sw.WriteLine($"{ident}TagDefinitionId={TagDefinitionId}");   // 0xD0: id inside the tag-set element referenced by the 0x56D0 dependency linkage
+            sw.WriteLine($"{ident}TagType={TagType} ({TagUtils.GetTagTypeName(TagType)})");
             sw.WriteLine($"{ident}Dummy18={Dummy18}");
             sw.WriteLine($"{ident}Dummy19={Dummy19}");
             sw.WriteLine($"{ident}Dummy20={Dummy20}");
@@ -1493,8 +2098,21 @@ namespace v8file.net
             sw.WriteLine($"{ident}FontNumber={FontNumber}");
             sw.WriteLine($"{ident}Dummy30={Dummy30}");
             sw.WriteLine($"{ident}Dummy31={Dummy31}");
-            sw.WriteLine($"{ident}Dummy32={Dummy32}");
+            sw.WriteLine($"{ident}ValueLength={ValueLength}");
             sw.WriteLine($"{ident}Dummy33={Dummy33}");
+            sw.WriteLine($"{ident}Value=\"{Value}\"");
+            sw.WriteLine($"{ident}TagSetElementId=0x{TagSetElementId:X16}");
+            if (TryGetTagSetDefinition(out var tagSet))
+            {
+                sw.WriteLine($"{ident}TagSetName={tagSet.TagsetName}");
+                var tagDefinition = tagSet.FindDefinition(TagDefinitionId);
+                sw.WriteLine($"{ident}TagDefinitionName={(tagDefinition != null ? tagDefinition.Name : "<not found>")}");
+            }
+            else
+            {
+                sw.WriteLine($"{ident}TagSetName=<unresolved>");
+            }
+            sw.WriteLine($"{ident}EffectiveValue=\"{EffectiveValue}\" (from {(UsesDefaultValue ? "definition default" : "inline value")})");
             if (Linkages.Length > 0)
             {
                 sw.WriteLine($"{ident}Attribute Linkages > ({Linkages.Length} items)");
