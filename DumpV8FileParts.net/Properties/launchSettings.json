@@ -2,8 +2,8 @@
   "profiles": {
     "DumpV8FileParts.net": {
       "commandName": "Executable",
-      "executablePath": "C:\\temp\\v8file.net\\DumpV8FileParts.net\\bin\\Debug\\net5.0\\DumpV8FileParts.net.exe",
-      "commandLineArgs": "-f \"n:\\temp\\dgns\\Animation.dgn\" -o \"n:\\temp\\outdir\""
+      "executablePath": "c:\\temp\\v8file.net\\DumpV8FileParts.net\\bin\\Debug\\net8.0-windows\\DumpV8FileParts.net.exe",
+      "commandLineArgs": "-f \"test_37.dgn\" -o \"outdir\" -t 37"
     }
   }
 }
