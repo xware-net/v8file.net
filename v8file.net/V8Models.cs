@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.AccessControl;
 using System.Xml.Linq;
 
 namespace v8file.net
@@ -13,6 +14,11 @@ namespace v8file.net
         {
             // get information from Dgn_Ix@Dgn~Mix stream
             byte[] bytes = File.ReadAllBytes(@"Dgn_Ix@Dgn~Mix");
+            if (bytes.Length >= 2 && ZlibHelper.IsValidZlibHeader(bytes[0], bytes[1]))
+            {
+                try { bytes = Ionic.Zlib.ZlibStream.UncompressBuffer(bytes); }
+                catch { /* keep raw if decompression fails */ }
+            }
             V8FileManipulation.CMFileInfo.Files[0].ModelIndex = new ModelIndex();
             V8FileManipulation.CMFileInfo.Files[0].ModelIndex.Read(bytes);
             Utils.WriteOutBytes(bytes, Path.GetFileNameWithoutExtension(V8FileManipulation.CMFileInfo.Files[V8FileManipulation.CMFileInfo.NumFiles - 1].FileName) + ".modelIndex");
@@ -71,6 +77,9 @@ namespace v8file.net
                 }
                 bw.Write(bytes, 0, bytes.Length);
             }
+            string streamName = Path.GetFileNameWithoutExtension(V8FileManipulation.CMFileInfo.Files[V8FileManipulation.CMFileInfo.NumFiles - 1].FileName) + "_" + dgnCache.ModelName + ".modeldump";
+            using StreamWriter sw = new(streamName);
+            sw.WriteLine(Utils.HexDump(bytes));
         }
 
         public static void V8GetModelsInformation()
@@ -160,7 +169,7 @@ namespace v8file.net
             modelInfo.GridAngle = modelHeaderElm.GridAngle;
             modelInfo.ModelType = modelHeaderElm.ModelType;
             modelInfo.DgnModelType = (DgnModelType)modelInfo.ModelType;
-            modelInfo.LibraryType = 0;
+            modelInfo.LibraryType = (int)(modelHeaderElm.Y8 & 0x00000000ffffffffL);
             modelInfo.CellLibraryType = (CellLibraryType)modelInfo.LibraryType;
             if (modelInfo.DgnModelType == DgnModelType.Sheet)
             {

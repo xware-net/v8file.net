@@ -63,6 +63,7 @@ namespace v8file.net
                 V8DeleteFiles("*.modelIndex");
                 V8DeleteFiles("*.models");
                 V8DeleteFiles("*.model");
+                V8DeleteFiles("*.modeldump");
                 V8DeleteFiles("prefix@*.*");
                 V8DeleteFiles("*.Graphics", true);
                 V8DeleteFiles("*.Control", true);
@@ -150,7 +151,7 @@ namespace v8file.net
                     subDir = fileOutDir;
                 else if (pattern == "*.modelIndexItem" || pattern == "*.modelIndex")
                     subDir = Path.Combine(fileOutDir, "ModelIndex");
-                else if (pattern == "*.model")
+                else if (pattern == "*.model" || pattern == "*.modeldump")
                     subDir = Path.Combine(fileOutDir, "Model");
                 else
                     subDir = Path.Combine(fileOutDir, "Streams");
@@ -289,6 +290,7 @@ namespace v8file.net
             V8ParseDgnHeader(sw);
             V8Models.V8GetModelIndexInformation();
             V8Models.V8GetModelsInformation();
+            //V8Models.V8DumpModelInformation();
             V8Models.V8DumpModelInformation(sw);
             V8ParseCaches();
             V8DumpCaches(sw);
@@ -713,6 +715,9 @@ namespace v8file.net
                         case NamedPresentationTableElm t:
                             t.Dump(sw, level);
                             break;
+                        case RasterFrameElm t:
+                            t.Dump(sw, level);
+                            break;
                         case RasterReferenceAttachmentElm t:
                             t.Dump(sw, level);
                             break;
@@ -938,19 +943,19 @@ namespace v8file.net
                     case 33:    // dimension element
                         return new DimensionElm().Read(br);
                     case 34:    // shared cell definition element
-                        return new SharedCellDefElm().Read(br);
+                        return new SharedCellDefElm().Read(br);     
                     case 35:    // shared cell element
-                        return new SharedCellElm().Read(br);
+                        return new SharedCellElm().Read(br);        
                     case 36:    // multiline element
-                        return new MultilineElm().Read(br);
+                        return new MultilineElm().Read(br);         // ???
                     case 37:    // attribute element
-                        return new AttributeElm().Read(br);
+                        return new AttributeElm().Read(br);         // ???
                     case 94:    // raster frame element
-                        return null;
+                        return new RasterFrameElm().Read(br);
                     case 105:   // mesh header
                         return new MeshHeaderElm().Read(br);
                     case 106:   // extended graphic element (complex)
-                        return new ExtendedElm().Read(br);
+                        return new ExtendedElm().Read(br);          // ???
                     default:
                         return null;
                 }
@@ -978,9 +983,9 @@ namespace v8file.net
                     // microstation application element
                     66 => null,
                     // raster reference attachment
-                    90 => new RasterReferenceAttachmentElm().Read(br),
+                    90 => new RasterReferenceAttachmentElm().Read(br),      // ???
                     // raster reference component
-                    91 => new RasterReferenceComponentElm().Read(br),
+                    91 => new RasterReferenceComponentElm().Read(br),       // ???
                     // raster hierarchy element
                     92 => null,
                     // raster hierarchy component
@@ -1036,7 +1041,7 @@ namespace v8file.net
                         _ => null,
                     },
                     // view group element
-                    97 => new ViewGroupElm().Read(br),
+                    97 => new ViewGroupElm().Read(br),          // ???
                     // view element
                     98 => new ViewElm().Read(br),
                     // level mask element
@@ -1044,19 +1049,19 @@ namespace v8file.net
                     // reference file element
                     100 => new ReferenceFileElm().Read(br),
                     // matrix header
-                    101 => new MatrixHeaderElm().Read(br),
+                    101 => new MatrixHeaderElm().Read(br),      // ???
                     // matrix int data
-                    102 => new MatrixIntDataElm().Read(br),
+                    102 => new MatrixIntDataElm().Read(br),     // ???
                     // matrix double data
-                    103 => new MatrixDoubleDataElm().Read(br),
+                    103 => new MatrixDoubleDataElm().Read(br),  // ???
                     // extended element (non-graphic) (complex)
-                    107 => new ExtendedNonGraphicElm().Read(br),
+                    107 => new ExtendedNonGraphicElm().Read(br),// ???
                     // reference override element
-                    108 => new ReferenceOverrideElm().Read(br),
+                    108 => new ReferenceOverrideElm().Read(br), // ???
                     // named group header
-                    110 => new NamedGroupHeaderElm().Read(br),
+                    110 => new NamedGroupHeaderElm().Read(br),  // ???
                     // named group component
-                    111 => new NamedGroupComponentElm().Read(br),
+                    111 => new NamedGroupComponentElm().Read(br),   // ???
                     _ => null,
                 };
             }
@@ -1225,7 +1230,13 @@ namespace v8file.net
                 V8CacheNonModelElement(cacheType, cachePos, cache, ehdr, dhdr);
 
                 // seek to next element
-                pos += (int)(2 * ehdr.ElementSize + 4);
+                long nextElementPos = pos + 2L * ehdr.ElementSize + 4;
+                if (nextElementPos < 0 || nextElementPos > cache.Size || nextElementPos <= pos)
+                {
+                    // corrupt element size; stop scanning this cache
+                    break;
+                }
+                pos = (int)nextElementPos;
                 // do we have a complex header element ??
                 int nextPos = pos;
 
@@ -1252,8 +1263,12 @@ namespace v8file.net
 
                     // read bytes
                     br.BaseStream.Seek(cachePos, SeekOrigin.Begin);
-                    byte[] bytes = br.ReadBytes((int)(2 * ehdr.AttrOffset));
-                    byte[] attributes = br.ReadBytes((int)(2 * (ehdr.ElementSize - ehdr.AttrOffset)));
+                    int attrBytes = (int)(2 * ehdr.AttrOffset);
+                    if (attrBytes < 0) attrBytes = 0;
+                    byte[] bytes = br.ReadBytes(attrBytes);
+                    int attribBytes = (int)(2 * (ehdr.ElementSize - ehdr.AttrOffset));
+                    if (attribBytes < 0) attribBytes = 0;
+                    byte[] attributes = br.ReadBytes(attribBytes);
 
                     // dump the element
                     sw.WriteLine($"{Utils.HexDump(bytes, level)}");
@@ -1320,8 +1335,12 @@ namespace v8file.net
 
                     // read bytes
                     br.BaseStream.Seek(cachePos, SeekOrigin.Begin);
-                    byte[] bytes = br.ReadBytes((int)(2 * ehdr.AttrOffset));
-                    byte[] attributes = br.ReadBytes((int)(2 * (ehdr.ElementSize - ehdr.AttrOffset)));
+                    int attrBytes = (int)(2 * ehdr.AttrOffset);
+                    if (attrBytes < 0) attrBytes = 0;
+                    byte[] bytes = br.ReadBytes(attrBytes);
+                    int attribBytes = (int)(2 * (ehdr.ElementSize - ehdr.AttrOffset));
+                    if (attribBytes < 0) attribBytes = 0;
+                    byte[] attributes = br.ReadBytes(attribBytes);
 
                     // dump the element
                     sw.WriteLine($"{Utils.HexDump(bytes, level)}");

@@ -34,7 +34,7 @@ namespace v8file.net
     public struct ModelHeaderElm
     {
         public Elm_hdr Ehdr;
-        public UInt16 Dummy0;                  // 0x20
+        public UInt16 SignatureWord;           // 0x20
         public UInt16 ModelType;               // 0x22
         public UInt32 Dummy2;                  // 0x24
         public UInt32 Dummy3;                  // 0x28
@@ -56,7 +56,7 @@ namespace v8file.net
         public ScanRange Rng;                  // 0x90
         public Int64 Y6;                       // 0xc0
         public Int64 Y7;                       // 0xc8
-        public Int64 Y8;                       // 0xd0
+        public Int64 Y8;                       // 0xd0 // at this offset it is the CellLibrayType !!
         public Int64 Y9;                       // 0xd8
         public double UorsPerStorage;          // 0xe0
         public double StNumerator;             // 0xe8
@@ -87,7 +87,7 @@ namespace v8file.net
         {
             // read each field
             Ehdr = new Elm_hdr().Read(br);
-            Dummy0 = br.ReadUInt16();
+            SignatureWord = br.ReadUInt16();
             ModelType = br.ReadUInt16();
             Dummy2 = br.ReadUInt32();
             Dummy3 = br.ReadUInt32();
@@ -160,13 +160,14 @@ namespace v8file.net
 
     public struct ModelInfo
     {
-        public int CellType;
         public int ModelId;
         public string ModelName;
         public string ModelDescription;
         public string DefaultRefLogical;
-        public int ModelType;
-        public DgnModelType DgnModelType;
+        public int LibraryType; // 3
+        public CellLibraryType CellLibraryType; // 3
+        public int ModelType;   // 1
+        public DgnModelType DgnModelType; // 1
         public double UorPerMaster;
         public double UorPerSub;
         public double SubPerMaster;
@@ -176,8 +177,8 @@ namespace v8file.net
         public UnitDefinition SubUnit;
         public string MasterUnitLabel;
         public string SubUnitLabel;
-        public DPoint3d GlobalOrigin;
-        public DPoint3d InsertionBase;
+        public DPoint3d GlobalOrigin;   // 4
+        public DPoint3d InsertionBase;  // 5
         public double UorPerGrid;
         public UInt32 GridPerReference;
         public double GridRatio;
@@ -189,16 +190,16 @@ namespace v8file.net
         public double SolidExtent;
         public double LineStyleScale;
         public double LastModified;
-        public UInt64 AcsElementId;
-        public DPoint3d AcsOrigin;
-        public RotMatrix AcsRotMatrix;
+        public UInt64 AcsElementId; // 6
+        public DPoint3d AcsOrigin;  // 7
+        public RotMatrix AcsRotMatrix;  // 8
         public ScanRange Rng;
         public double DirectionBaseDir;
         public double Transparency;
         public RgbColorDef BackgroundColor;
-        public double AcsScale;
-        public int AcsType;
-        public ACSType ACSType;
+        public double AcsScale;     // 9
+        public int AcsType;   // 2  
+        public ACSType ACSType; // 2
         public ModelInfoSettings1 SettingFlags1;
         public ModelInfoSettings SettingFlags;
         public ModelInfoProperties PropertyFlags;
@@ -212,8 +213,6 @@ namespace v8file.net
         public SheetModelLinkage SheetDef;
         public SheetScaleLinkage SheetScale;
         public string SheetName;
-        public int LibraryType;
-        public CellLibraryType CellLibraryType;
         public Linkage[] Linkages;
 
         public void Dump(StreamWriter sw, int level)
@@ -477,10 +476,11 @@ namespace v8file.net
 
     public class ModelIndex
     {
-        public UInt32 Dummy1;
-        public UInt32 Dummy2;
-        public UInt32 NumModels;
-        public UInt32 Dummy3;
+        // 0xaa00ba11 - magic/validation constant (verified by Debugger.Break check in Read)
+        public UInt32 Magic;           // 0x00
+        public UInt32 Reserved1;       // 0x04 - always 0
+        public UInt32 NumModels;       // 0x08
+        public UInt32 Reserved2;       // 0x0C - always 0
         public ModelIndexItem[] ModelIndexItems;
 
         public void Read(byte[] bytes)
@@ -488,12 +488,16 @@ namespace v8file.net
             using MemoryStream ms = new(bytes);
             using BinaryReader br = new(ms, System.Text.Encoding.Unicode);
             // read each field
-            Dummy1 = br.ReadUInt32();
-            if (Dummy1 != 0xaa00ba11)
+            Magic = br.ReadUInt32();
+            if (Magic != 0xaa00ba11)
                 Debugger.Break();
-            Dummy2 = br.ReadUInt32();
+            Reserved1 = br.ReadUInt32();
             NumModels = br.ReadUInt32();
-            Dummy3 = br.ReadUInt32();
+            Reserved2 = br.ReadUInt32();
+
+            // guard against corrupt/oversized model counts
+            if (NumModels > 100000)
+                NumModels = 0;
 
             ModelIndexItems = new ModelIndexItem[NumModels];
             for (int i = 0; i < NumModels; i++)
@@ -505,10 +509,11 @@ namespace v8file.net
 
     public struct ModelIndexItem
     {
-        public UInt16 ModelType;
-        public UInt16 Dummy1;
-        public Int32 ModelId;
-        public double LastSavedTime;
+        public UInt16 ModelType;       // 0x00 - DgnModelType: 0=Design, 1=Sheet
+        // 0x02 - 0 or 1; 1 for primary/master Design model (ModelId=0), 0 for others
+        public UInt16 IsPrimaryModel;  // 0x02 - flag: 1=primary/master model, 0=other
+        public Int32 ModelId;          // 0x04
+        public double LastSavedTime;   // 0x08
         public DgnModelType DgnModelType;
         public CellLibraryType CellLibraryType;
         public string ModelName;
@@ -516,14 +521,14 @@ namespace v8file.net
         public UInt16 ModelIndexSize;
         public UInt16 NameLength;
         public UInt16 DescriptionLength;
-        public UInt16 Dummy2;
-        public UInt16 Dummy3;
-        public UInt16 CellType;
-        public UInt32 Dummy5;
-        public UInt32 Dummy6;
-        public UInt32 Dummy7;
-        public UInt16 Dummy8;
-        public UInt16 Dummy9;
+        public UInt16 Reserved1;       // 0x16 - always 0
+        public UInt16 Reserved2;       // 0x18 - always 0 (except Piping model = 10)
+        public UInt16 CellType;        // 0x1A
+        public UInt32 Reserved3;       // 0x1C - always 0 (only read if extra data remains)
+        public UInt32 Reserved4;       // 0x20+ - always 0 (only read if extra data remains)
+        public UInt32 Reserved5;       // 0x24+ - always 0 (only read if extra data remains)
+        public UInt16 Reserved6;       // 0x28+ - always 0 (only read if extra data remains)
+        public UInt16 Reserved7;       // 0x2A+ - always 0 (only read if extra data remains)
 
         public void Read(BinaryReader br)
         {
@@ -532,17 +537,17 @@ namespace v8file.net
 
             ModelType = br.ReadUInt16();
             DgnModelType = (DgnModelType)ModelType;
-            Dummy1 = br.ReadUInt16();
+            IsPrimaryModel = br.ReadUInt16();
             ModelId = br.ReadInt32();
             LastSavedTime = br.ReadDouble();
             ModelIndexSize = br.ReadUInt16();
             NameLength = br.ReadUInt16();
             DescriptionLength = br.ReadUInt16();
-            Dummy2 = br.ReadUInt16();
-            Dummy3 = br.ReadUInt16();
+            Reserved1 = br.ReadUInt16();
+            Reserved2 = br.ReadUInt16();
             CellType = br.ReadUInt16();
             CellLibraryType = (CellLibraryType)CellType;
-            Dummy5 = br.ReadUInt32();
+            Reserved3 = br.ReadUInt32();
 
             // read Name
             ModelName = new string(br.ReadChars(NameLength / 2));
@@ -552,15 +557,15 @@ namespace v8file.net
             if (modelIndexPosition + ModelIndexSize > br.BaseStream.Position)
             {
                 // normal model (not sheet)
-                Dummy6 = br.ReadUInt32();
-                Dummy7 = br.ReadUInt32();
-                Dummy8 = br.ReadUInt16();
+                Reserved4 = br.ReadUInt32();
+                Reserved5 = br.ReadUInt32();
+                Reserved6 = br.ReadUInt16();
             }
 
             if (modelIndexPosition + ModelIndexSize > br.BaseStream.Position)
             {
                 // normal model (not sheet)
-                Dummy9 = br.ReadUInt16();
+                Reserved7 = br.ReadUInt16();
             }
 
             br.BaseStream.Seek(modelIndexPosition, SeekOrigin.Begin);
@@ -570,12 +575,19 @@ namespace v8file.net
         }
     }
 
-    public struct ExtendedElm
+    // Type 106 (0x6A) EXTENDED_ELM - the "extended graphics" element.
+    // The element on disk is a fixed displayable element body:
+    //   Ehdr (32) + Dhdr (72) + ComponentCount (4) + Flags (4) = 112 bytes.
+    // Bentley's ExtendedElementHandler stores the real payload out of line in
+    // XAttributes; the defining one is the ExtendedElementType attribute
+    // (0x56EC0000) whose data is { u32 elementType; u32 flags; }. The element
+    // type value selects a vendor/ODA specific handler (e.g. geometry cache).
+    public struct ExtendedElm           // 106
     {
         public Elm_hdr Ehdr;
         public Disp_hdr Dhdr;
-        public UInt32 ComponentCount;
-        public UInt32 Padding;
+        public UInt32 ComponentCount;   // raw +0x68, always 0 for an extended element (not a complex header)
+        public UInt32 Flags;            // raw +0x6C
         public Linkage[] Linkages;
 
         public ExtendedElm Read(BinaryReader br)
@@ -584,9 +596,50 @@ namespace v8file.net
             Ehdr = new Elm_hdr().Read(br);
             Dhdr = new Disp_hdr().Read(br);
             ComponentCount = br.ReadUInt32();
-            Padding = br.ReadUInt32();
+            Flags = br.ReadUInt32();
+            // AttrOffset is always 56 (words) for type 106, so the fixed body is
+            // exactly 112 bytes; any larger ElementSize is the linkage area.
             Linkages = V8Linkages.V8GetLinkages(br, Ehdr);
             return this;
+        }
+
+        public static string ExtendedTypeName(UInt32 type)
+        {
+            switch (type)
+            {
+                case 0x006D0000: return "kSectionClipElement";
+                case 0x006B0002: return "kXRefViewsElement";
+                case 0x006E0000: return "kKMLPlacemarkElement";
+                case 0x006F0000: return "kDisplayStyleElement";
+                case 0x58740000: return "kLuxSetupElement";
+                case 0x58740001: return "kEnvironmentMapTableElement";
+                case 0x587E0000: return "kExtendedElementWithGrCache";
+                case 0x58EC0015: return "kTerrainCtrlElement";
+                case 0x58EC000B: return "kTerrainGraphElement";
+                case 0x58D3000C: return "kTerrainGraphElementCE";
+                case 0x592D0000: return "kTableElement";
+                case 0xEC340000: return "kItemLibrary";
+                case 0xEC3A0000: return "kTablePrototype";
+                case 0x58E40005: return "kVariables";
+                case 0x56DA001E: return "kConstraints2d";
+                case 0x57000001: return "kDetailingSymbolElement";
+                case 0x57000006: return "kSectionCalloutElement";
+                case 0x57000007: return "kDetailCalloutUnderlinedElement";
+                case 0x57000008: return "kElevationCalloutElement";
+                case 0x57000009: return "kTitleTextElement";
+                case 0x5700000A: return "kDetailCalloutElement";
+                case 0x5700000D: return "kDrawingBoundaryElement";
+                case 0x57000012: return "kPlaneCalloutElement";
+                case 0x57000018: return "kInteriorElevationCalloutElement";
+                case 0x57000019: return "kDetailCallout3dElement";
+                case 0x56DA001F: return "vendor 0x56DA001F (constraints 3d?)";
+                case 0x58DA0001: return "vendor 0x58DA0001";
+                case 0x58DA0002: return "vendor 0x58DA0002";
+                case 0x58E40006: return "vendor 0x58E40006";
+                case 0x58FE0001: return "vendor 0x58FE0001";
+                case 0x59410000: return "vendor 0x59410000";
+                default: return $"(unknown)";
+            }
         }
 
         public void Dump(StreamWriter sw, int level)
@@ -597,7 +650,7 @@ namespace v8file.net
             sw.WriteLine($"{ident}Dhdr >");
             Dhdr.Dump(sw, level + 1);
             sw.WriteLine($"{ident}ComponentCount={ComponentCount}");
-            //sw.WriteLine($"{ident}Padding={Padding}");
+            sw.WriteLine($"{ident}Flags=0x{Flags:X8}");
             if (Linkages.Length > 0)
             {
                 sw.WriteLine($"{ident}Attribute Linkages > ({Linkages.Length} items)");
@@ -615,6 +668,22 @@ namespace v8file.net
                     foreach (var xattribute in xattributes)
                     {
                         xattribute.Dump(sw, level + 1);
+                        //if (xattribute.XAttributeHandler == 0x56EC0000 && xattribute.Bytes != null &&
+                        //    xattribute.Bytes.Length >= 8)
+                        //{
+                        //    UInt32 etype = BitConverter.ToUInt32(xattribute.Bytes, 0);
+                        //    UInt32 eflags = BitConverter.ToUInt32(xattribute.Bytes, 4);
+                        //    sw.WriteLine($"{ident}  ExtendedElementType=0x{etype:X8} ({ExtendedTypeName(etype)}), TypeFlags=0x{eflags:X8}");
+                        //}
+                        //else if (xattribute.XAttributeHandler == 0x587A0000 && xattribute.Bytes != null)
+                        //{
+                        //    string s = System.Text.Encoding.Unicode.GetString(xattribute.Bytes).Replace("\x00", "");
+                        //    sw.WriteLine($"{ident}  Description=\"{s}\"");
+                        //}
+                        //else if (xattribute.XAttributeHandler == 0x57180000 && xattribute.Bytes != null)
+                        //{
+                        //    sw.WriteLine($"{ident}  GeometryCache bytes={xattribute.Bytes.Length}");
+                        //}
                     }
                 }
             }
@@ -946,12 +1015,12 @@ namespace v8file.net
         LargeMesh = 7
     };
 
-    public class MeshHeaderElm
+    public class MeshHeaderElm      // 105
     {
         public Elm_hdr Ehdr;
         public Disp_hdr Dhdr;
         public UInt32 ComponentCount;
-        public UInt32 MeshStyle;
+        public MeshStyles MeshStyle;
         public Linkage[] Linkages;
 
         public MeshHeaderElm Read(BinaryReader br)
@@ -960,7 +1029,7 @@ namespace v8file.net
             Ehdr = new Elm_hdr().Read(br);
             Dhdr = new Disp_hdr().Read(br);
             ComponentCount = br.ReadUInt32();
-            MeshStyle = br.ReadUInt32();
+            MeshStyle = (MeshStyles)br.ReadUInt32();
             Linkages = V8Linkages.V8GetLinkages(br, Ehdr);
             return this;
         }
@@ -973,7 +1042,7 @@ namespace v8file.net
             sw.WriteLine($"{ident}Dhdr >");
             Dhdr.Dump(sw, level + 1);
             sw.WriteLine($"{ident}ComponentCount={ComponentCount}");
-            sw.WriteLine($"{ident}MeshStyle={(MeshStyles)MeshStyle}");
+            sw.WriteLine($"{ident}MeshStyle={MeshStyle}");
             if (Linkages.Length > 0)
             {
                 sw.WriteLine($"{ident}Attribute Linkages > ({Linkages.Length} items)");
@@ -1897,46 +1966,61 @@ namespace v8file.net
     {
         public Elm_hdr Ehdr;
         public Disp_hdr Dhdr;
-        public UInt32 Dummy1;   // 0x68
-        public UInt32 Dummy2;   // 0x6c
-        public UInt32 Dummy3;   // 0x70
-        public UInt32 Dummy4;   // 0x74
-        public UInt32 Dummy5;   // 0x78
-        public UInt32 Dummy6;   // 0x7c
-        public UInt32 Dummy7;   // 0x80
-        public UInt32 Dummy8;   // 0x84
-        public UInt32 Dummy9;   // 0x88
-        public UInt32 Dummy10;  // 0x8c
-        public UInt32 Dummy11;  // 0x90
-        public UInt32 Dummy12;  // 0x94
-        public UInt16 Dummy13;  // 0x98
-        public UInt16 Dummy14;  // 0x9a
-        public UInt32 Dummy15;  // 0x9c
+        public UInt32 Dummy1;   // 0x68 - always 0; meaning unknown
+        public UInt32 Dummy2;   // 0x6c - always 0; meaning unknown
+        public UInt32 Dummy3;   // 0x70 - always 0; meaning unknown
+        public UInt32 Dummy4;   // 0x74 - always 0; meaning unknown
+        public UInt32 Dummy5;   // 0x78 - always 0; meaning unknown
+        public UInt32 Dummy6;   // 0x7c - always 0; meaning unknown
+        public UInt32 Dummy7;   // 0x80 - always 0; meaning unknown
+        public UInt32 Dummy8;   // 0x84 - always 0; meaning unknown
+        public UInt32 Dummy9;   // 0x88 - always 0; meaning unknown (may contain Slant double for prop 23)
+        public UInt32 Dummy10;  // 0x8c - always 0; meaning unknown
+        public UInt32 Dummy11;  // 0x90 - always 0; meaning unknown
+        public UInt32 Dummy12;  // 0x94 - always 0; meaning unknown
+        public UInt16 Dummy13;  // 0x98 - always 3; constant across all samples
+        // Dummy14 (0x9a): flags field. Default=3. Bit 3 (0x08) = JustificationUsedFlag? Bit 4 (0x10) = HideForSharedCellFlag.
+        public UInt16 TagFlags;       // 0x9a - flags: default=3; 19 when HideForSharedCellFlag=true; 11 when Justification=kCenterCenter
+        public UInt32 Dummy15;  // 0x9c - always 0; meaning unknown
         public DPoint3d Origin; // 0xa0
         public DPoint3d Offset; // 0xb8
         public UInt16 TagDefinitionId;  // 0xd0, definition id inside the tag set
         public UInt16 TagType;  // 0xd2, TagType (MS_TAGTYPE_*); proven by changing a CHAR tag to LINT through the SDK (1 -> 3)
         public UInt64 TagSetElementId; // resolved from the DEPENDENCYAPPID_TagSetDef (0x2717) dependency linkage
-        public UInt32 Dummy18;  // 0xd4
-        public UInt32 Dummy19;  // 0xd8
-        public UInt32 Dummy20;  // 0xdc
-        public UInt32 Dummy21;  // 0xe0
-        public UInt32 Dummy22;  // 0xe4
-        public UInt32 Dummy23;  // 0xe8
-        public UInt32 Dummy24;  // 0xec     
-        public double Dummy25;  // 0xf0
-        public double Dummy26;  // 0xf8
+        // Dummy18 (0xd4): flags field. Default=0. Bit 16 (0x10000) = UseInterCharSpacingFlag.
+        public UInt32 TextFlags;    // 0xd4 - flags: default=0; 65536 when UseInterCharSpacingFlag=true
+        public UInt32 Dummy19;  // 0xd8 - always 0; meaning unknown
+        public UInt32 Dummy20;  // 0xdc - always 0; meaning unknown
+        public UInt32 Dummy21;  // 0xe0 - always 0; meaning unknown
+        public UInt32 Dummy22;  // 0xe4 - always 0; meaning unknown
+        public UInt32 Dummy23;  // 0xe8 - always 0; meaning unknown
+        public UInt32 Dummy24;  // 0xec - always 0; meaning unknown
+        // Dummy25 (0xf0): LengthMultiplier stored as scaled double (value × ~1666666.67).
+        public double LengthMultiplier; // 0xf0 - scaled double; prop 15 (LengthMultiplier=2.5) → 4166666.666666667
+        // Dummy26 (0xf8): HeightMultiplier stored as scaled double (value × ~1666666.67).
+        public double HeightMultiplier; // 0xf8 - scaled double; prop 16 (HeightMultiplier=3.5) → 5833333.333333334
         public T_Adouble[] Quat;    // 0x100
-        public UInt32 Dummy27;  // 0x120    
-        public UInt32 Dummy28;  // 0x124     
-        public UInt32 Dummy29;  // 0x128    
-        public UInt32 FontNumber;  // 0x12c     
-        public UInt32 Dummy30;  // 0x130    
-        public UInt32 Dummy31;  // 0x134    
+        public UInt32 Dummy27;  // 0x120 - always 0; meaning unknown
+        public UInt32 Dummy28;  // 0x124 - always 0; meaning unknown
+        public UInt32 Dummy29;  // 0x128 - always 0; meaning unknown
+        public UInt32 FontNumber;  // 0x12c
+        public UInt32 Dummy30;  // 0x130 - always 0; meaning unknown
+        public UInt32 Dummy31;  // 0x134 - always 0; meaning unknown
         public UInt32 ValueLength;  // 0x138, byte length of the inline tag value    
-        public UInt32 Dummy33;  // 0x13c    
+        public UInt32 Dummy33;  // 0x13c - always 0; meaning unknown
         public byte[] ValueBytes;   // 0x140, raw inline tag value
         public string Value;    // decoded from ValueBytes using TagType
+
+        /// <summary>TagFlags bit 4 (0x10): HideForSharedCellFlag. Default bit pattern is 0x03.</summary>
+        public bool HideForSharedCellFlag => (TagFlags & 0x10u) != 0;
+        /// <summary>TagFlags bit 3 (0x08): set when Justification=kCenterCenter.</summary>
+        public bool JustificationCenterFlag => (TagFlags & 0x08u) != 0;
+        /// <summary>TextFlags bit 16 (0x10000): UseInterCharSpacingFlag.</summary>
+        public bool UseInterCharSpacingFlag => (TextFlags & 0x10000u) != 0;
+        /// <summary>Unscaled LengthMultiplier value (stored as scaled double at 0xF0).</summary>
+        public double LengthMultiplierValue => LengthMultiplier / 1666666.666666667;
+        /// <summary>Unscaled HeightMultiplier value (stored as scaled double at 0xF8).</summary>
+        public double HeightMultiplierValue => HeightMultiplier / 1666666.666666667;
 
         public Linkage[] Linkages;
 
@@ -1958,21 +2042,21 @@ namespace v8file.net
             Dummy11 = br.ReadUInt32();
             Dummy12 = br.ReadUInt32();
             Dummy13 = br.ReadUInt16();
-            Dummy14 = br.ReadUInt16();
+            TagFlags = br.ReadUInt16();
             Dummy15 = br.ReadUInt32();
             Origin = new DPoint3d().Read(br);
             Offset = new DPoint3d().Read(br);
             TagDefinitionId = br.ReadUInt16();
             TagType = br.ReadUInt16();
-            Dummy18 = br.ReadUInt32();
+            TextFlags = br.ReadUInt32();
             Dummy19 = br.ReadUInt32();
             Dummy20 = br.ReadUInt32();
             Dummy21 = br.ReadUInt32();
             Dummy22 = br.ReadUInt32();
             Dummy23 = br.ReadUInt32();
             Dummy24 = br.ReadUInt32();
-            Dummy25 = br.ReadDouble();
-            Dummy26 = br.ReadDouble();
+            LengthMultiplier = br.ReadDouble();
+            HeightMultiplier = br.ReadDouble();
             Quat = new T_Adouble[4];
             for (int i = 0; i < 4; i++)
             {
@@ -2071,7 +2155,7 @@ namespace v8file.net
             sw.WriteLine($"{ident}Dummy11={Dummy11}");
             sw.WriteLine($"{ident}Dummy12={Dummy12}");
             sw.WriteLine($"{ident}Dummy13={Dummy13}");
-            sw.WriteLine($"{ident}Dummy14={Dummy14}");
+            sw.WriteLine($"{ident}TagFlags={TagFlags} (HideForSharedCell={HideForSharedCellFlag}, JustCenter={JustificationCenterFlag})");
             sw.WriteLine($"{ident}Dummy15={Dummy15}");
             sw.WriteLine($"{ident}Origin >");
             Origin.Dump(sw, level + 1);
@@ -2079,15 +2163,15 @@ namespace v8file.net
             Offset.Dump(sw, level + 1);
             sw.WriteLine($"{ident}TagDefinitionId={TagDefinitionId}");   // 0xD0: id inside the tag-set element referenced by the 0x56D0 dependency linkage
             sw.WriteLine($"{ident}TagType={TagType} ({TagUtils.GetTagTypeName(TagType)})");
-            sw.WriteLine($"{ident}Dummy18={Dummy18}");
+            sw.WriteLine($"{ident}TextFlags={TextFlags} (UseInterCharSpacing={UseInterCharSpacingFlag})");
             sw.WriteLine($"{ident}Dummy19={Dummy19}");
             sw.WriteLine($"{ident}Dummy20={Dummy20}");
             sw.WriteLine($"{ident}Dummy21={Dummy21}");
             sw.WriteLine($"{ident}Dummy22={Dummy22}");
             sw.WriteLine($"{ident}Dummy23={Dummy23}");
             sw.WriteLine($"{ident}Dummy24={Dummy24}");
-            sw.WriteLine($"{ident}Dummy25={Dummy25}");
-            sw.WriteLine($"{ident}Dummy26={Dummy26}");
+            sw.WriteLine($"{ident}LengthMultiplier={LengthMultiplier} (unscaled={LengthMultiplierValue})");
+            sw.WriteLine($"{ident}HeightMultiplier={HeightMultiplier} (unscaled={HeightMultiplierValue})");
             for (int i = 0; i < 4; i++)
             {
                 sw.WriteLine($"{ident}Quat[{i}]={Quat[i]}");
@@ -2141,7 +2225,9 @@ namespace v8file.net
         public Elm_hdr Ehdr;
         public Disp_hdr Dhdr;
         public UInt32 ComponentCount;
-        public UInt32 Dummy1;       // 0x6c
+        public byte Unused0x6C;     // 0x6c - always 0 in corpus; preserved by ODA dgnIn/dgnOutFields
+        public byte Anonymous;      // 0x6d - anonymous (unnamed) shared cell definition
+        public UInt16 ClassMap;     // 0x6e - cache of child element classes, bit 0 = class 0 present
         public DRange3d Range;      // 0x70
         public RotMatrix RotMatrix; // 0xa0
         public DPoint3d Origin;     // 0xe8
@@ -2155,7 +2241,9 @@ namespace v8file.net
             Ehdr = new Elm_hdr().Read(br);
             Dhdr = new Disp_hdr().Read(br);
             ComponentCount = br.ReadUInt32();
-            Dummy1 = br.ReadUInt32();
+            Unused0x6C = br.ReadByte();
+            Anonymous = br.ReadByte();
+            ClassMap = br.ReadUInt16();
             Range = new DRange3d().Read(br);
             RotMatrix = new RotMatrix().Read(br);
             Origin = new DPoint3d().Read(br);
@@ -2173,7 +2261,9 @@ namespace v8file.net
             sw.WriteLine($"{ident}Dhdr >");
             Dhdr.Dump(sw, level + 1);
             sw.WriteLine($"{ident}ComponentCount={ComponentCount}");
-            sw.WriteLine($"{ident}Dummy1={Dummy1}");
+            sw.WriteLine($"{ident}Unused0x6C={Unused0x6C}");
+            sw.WriteLine($"{ident}Anonymous={Anonymous}");
+            sw.WriteLine($"{ident}ClassMap={ClassMap}");
             sw.WriteLine($"{ident}Range >");
             Range.Dump(sw, level + 1);
             sw.WriteLine($"{ident}RotMatrix >");
@@ -2211,7 +2301,7 @@ namespace v8file.net
     {
         public Elm_hdr Ehdr;
         public Disp_hdr Dhdr;
-        public UInt32 Dummy1;       // 0x68
+        public UInt32 Reserved;         // 0x68 - reserved, must be 0 (OdDg ESharedCellInst::isZeroReserved)
         public ScOverride SCOverride;   // 0x6c
         public UInt16 ClassMap;     // 0x6e
         public DRange3d Range;      // 0x70
@@ -2226,7 +2316,7 @@ namespace v8file.net
             // read each field
             Ehdr = new Elm_hdr().Read(br);
             Dhdr = new Disp_hdr().Read(br);
-            Dummy1 = br.ReadUInt32();
+            Reserved = br.ReadUInt32();
             SCOverride = new ScOverride().Read(br);
             ClassMap = br.ReadUInt16();
             Range = new DRange3d().Read(br);
@@ -2245,7 +2335,7 @@ namespace v8file.net
             Ehdr.Dump(sw, level + 1);
             sw.WriteLine($"{ident}Dhdr >");
             Dhdr.Dump(sw, level + 1);
-            sw.WriteLine($"{ident}Dummy1={Dummy1}");
+            sw.WriteLine($"{ident}Reserved={Reserved}");
             sw.WriteLine($"{ident}SCOverride >");
             SCOverride.Dump(sw, level + 1);
             sw.WriteLine($"{ident}ClassMap={ClassMap}");
@@ -2282,36 +2372,58 @@ namespace v8file.net
         }
     }
 
+    public enum MultilineOffsetMode : byte
+    {
+        kByWorkLine = 0,
+        kByCenter = 1,
+        kByMaximum = 2,
+        kByMinimum = 3
+    }
+
     public struct MultilineElm     // 36
     {
         public Elm_hdr Ehdr;
         public Disp_hdr Dhdr;
-        public double OrgCapAngle;      // 0x68
-        public double EndCapAngle;      // 0x70
-        public UInt32 Dummy1;           // 0x78
-        public UInt16 NPoints;          // 0x7c
-        public byte Dummy2;             // 0x7e
-        public byte NProfiles;          // 0x7f
-        public byte NOptions;           // 0x80
-        public byte NBreaks;            // 0x81
-        public UInt16 Dummy3;           // 0x82
-        public UInt32 Dummy4;           // 0x84
-        public UInt32 Dummy5;           // 0x88
-        public UInt32 Dummy6;           // 0x8c
-        public UInt32 Dummy7;           // 0x90
-        public UInt32 Dummy8;           // 0x94
-        public double Dummy9;           // 0x98
-        MlineSymbology OrgCap;          // 0xa0
-        MlineSymbology EndCap;          // 0xb4
-        MlineSymbology MidCap;          // 0xc8
-        public UInt32 Dummy10;          // 0xdc
-        public UInt32 Dummy11;          // 0xe0
-        public UInt32 Dummy12;          // 0xe4
-        public DPoint3d ZVector;        // 0xe8
-        public MlineProfile[] Profiles; // begins at 0x100
-        public MlinePoint[] Points;
-        public MlineBreak[] Breaks;
+        // Element-relative offsets (fixed body starts at element+0x68 = Elm_hdr(32) + Dhdr(72));
+        // body-relative offset = element-relative - 0x68.
+        public double OrgCapAngle;      // element+0x68 (body+0x00)
+        public double EndCapAngle;      // element+0x70 (body+0x08)
+        public UInt32 Dummy1;           // element+0x78 (body+0x10) - always 0; meaning unknown
+        public UInt16 NPoints;          // element+0x7C (body+0x14)
+        public byte Dummy2;             // element+0x7E (body+0x16) - always 3; meaning unknown
+        public byte NProfiles;          // element+0x7F (body+0x17)
+        public byte NOptions;           // element+0x80 (body+0x18) - flags; meaning unknown
+        public byte NBreaks;            // element+0x81 (body+0x19)
+        public UInt16 Closed;           // element+0x82 (body+0x1A) - shared u16: bit0=Closed flag, bit15=OffsetIsValidFlag
+        /// <summary>Closed flag: bit 0 of Closed u16. 0=open, 1=closed (confirmed via setClosedFlag).</summary>
+        public bool IsClosed => (Closed & 1u) != 0;
+        /// <summary>OffsetIsValidFlag: bit 15 of Closed u16 (confirmed via setOffsetIsValidFlag).</summary>
+        public bool OffsetIsValid => (Closed & 0x8000u) != 0;
+        // element+0x84-0x97 (body+0x1C-0x2F): Dummy4-Dummy9 region. Dummy4 (u32 at element+0x84)
+        // holds OffsetMode as its most-significant byte (element+0x87). Dummy5-Dummy9 always 0.
+        // Dummy4 (element+0x84): MSB byte (element+0x87) = OffsetMode enum.
+        // Dummy5-Dummy9: always 0, meaning unknown.
+        public UInt32 OffsetModePacked; // element+0x84 (body+0x1C) - MSB byte at element+0x87 = OffsetMode enum (0=kByWorkLine,1=kByCenter,2=kByMaximum,3=kByMinimum)
+        public UInt32 Dummy5;           // element+0x88 (body+0x20) - always 0; meaning unknown
+        public UInt32 Dummy6;           // element+0x8C (body+0x24) - always 0; meaning unknown
+        public UInt32 Dummy7;           // element+0x90 (body+0x28) - always 0; meaning unknown
+        public UInt32 Dummy8;           // element+0x94 (body+0x2C) - always 0; meaning unknown
+        public double Dummy9;           // element+0x98 (body+0x30) - always 0; meaning unknown
+        // Symbology at body+0x38/0x4C/0x60 (= element+0xA0/0xB4/0xC8), each 20 bytes.
+        MlineSymbology OrgCap;          // element+0xA0 (body+0x38)
+        MlineSymbology EndCap;          // element+0xB4 (body+0x4C)
+        MlineSymbology MidCap;          // element+0xC8 (body+0x60)
+        public UInt32 Dummy10;          // element+0xDC (body+0x74)
+        public UInt32 Dummy11;          // element+0xE0 (body+0x78)
+        public UInt32 Dummy12;          // element+0xE4 (body+0x7C)
+        public DPoint3d ZVector;        // element+0xE8 (body+0x80) - 3 doubles
+        public MlineProfile[] Profiles; // element+0x100 (body+0x98), NProfiles entries
+        public MlinePoint[] Points;     // NPoints entries
+        public MlineBreak[] Breaks;     // NBreaks entries
         public Linkage[] Linkages;
+
+        /// <summary>OffsetMode enum stored in the most-significant byte of OffsetModePacked (element+0x87).</summary>
+        public MultilineOffsetMode OffsetMode => (MultilineOffsetMode)((OffsetModePacked >> 24) & 0xFF);
 
         public MultilineElm Read(BinaryReader br)
         {
@@ -2326,13 +2438,17 @@ namespace v8file.net
             NProfiles = br.ReadByte();
             NOptions = br.ReadByte();
             NBreaks = br.ReadByte();
-            Dummy3 = br.ReadUInt16();
-            Dummy4 = br.ReadUInt32();
+            Closed = br.ReadUInt16();
+            OffsetModePacked = br.ReadUInt32();
             Dummy5 = br.ReadUInt32();
             Dummy6 = br.ReadUInt32();
             Dummy7 = br.ReadUInt32();
             Dummy8 = br.ReadUInt32();
             Dummy9 = br.ReadDouble();
+            // Symbology at body+0x38/0x4C/0x60 (= element+0xA0/0xB4/0xC8), then Dummy10-12,
+            // ZVector at body+0x80 (= element+0xE8), Profiles at body+0x98 (= element+0x100).
+            // Sequential reading reaches these offsets correctly because the preceding
+            // fixed fields sum to body+0x38 before OrgCap.
             OrgCap = new MlineSymbology().Read(br);
             EndCap = new MlineSymbology().Read(br);
             MidCap = new MlineSymbology().Read(br);
@@ -2374,8 +2490,8 @@ namespace v8file.net
             sw.WriteLine($"{ident}NProfiles={NProfiles}");
             sw.WriteLine($"{ident}NOptions={NOptions}");
             sw.WriteLine($"{ident}NBreaks={NBreaks}");
-            sw.WriteLine($"{ident}Dummy3={Dummy3}");
-            sw.WriteLine($"{ident}Dummy4={Dummy4}");
+            sw.WriteLine($"{ident}Closed={Closed} (IsClosed={IsClosed}, OffsetIsValid={OffsetIsValid})");
+            sw.WriteLine($"{ident}OffsetModePacked={OffsetModePacked} (OffsetMode={OffsetMode})");
             sw.WriteLine($"{ident}Dummy5={Dummy5}");
             sw.WriteLine($"{ident}Dummy6={Dummy6}");
             sw.WriteLine($"{ident}Dummy7={Dummy7}");
@@ -2674,28 +2790,210 @@ namespace v8file.net
         }
     }
 
+    public enum RasterFrameGeoPriority : uint
+    {
+        FromPreferences = 0,
+        Attachment = 1,
+        RasterHeader = 2,
+        SisterFile = 3
+    }
+
+    public enum RasterFrameColorMode : ushort
+    {
+        UnknownMode = 0,
+        RGBMode = 1,
+        Colors16Mode = 2,
+        Colors256Mode = 3,
+        GrayscaleMode = 4,
+        MonochromeMode = 5,
+        RGBAMode = 6,
+        Colors2Mode = 9
+    }
+
+    public enum RasterFrameDrawingPlane : uint
+    {
+        UnknownPlane = 0,
+        BackgroundPlane = 1,
+        DesignPlane = 2,
+        ForegroundPlane = 3
+    }
+
+    /// <summary>
+    /// Raster frame element (type 94). One frame is paired 1:1 with a
+    /// raster reference attachment (type 90) in the same model; the frame is
+    /// the graphic element and carries a 512 byte opaque cached block
+    /// (<see cref="RasterHeaderCache"/>) whose structure is only partly known.
+    ///
+    /// The layout below is the serialization order of
+    /// OdDgRasterFrameImpl (TG_Db 27.9), validated byte by byte against the
+    /// type 94 elements of GISData.dgn and Raster1.dgn.
+    /// </summary>
     public struct RasterFrameElm     // 94
     {
         public Elm_hdr Ehdr;
         public Disp_hdr Dhdr;
-        public DPoint2d Dimensions;     // 0x108
+        public UInt32 Dummy1;                       // 0x68 - always 0 in corpus
+        public UInt32 Dummy2;                       // 0x6c - always 5 in corpus
+        public UInt32 Flags;                        // 0x70
+        public UInt32 Reserved1;                    // 0x74
+        public DMatrix4d Transformation;            // 0x78 - OdGeMatrix3d, row major
+        public UInt32 PageNumber;                   // 0xf8
+        public RasterFrameColorMode ColorMode;      // 0xfc
+        public UInt16 Dummy3;                       // 0xfe
+        public UInt32 Dummy4;                       // 0x100
+        public UInt32 Reserved2;                    // 0x104
+        public DPoint2d RasterDimensions;           // 0x108 - UOR extent
+        public DPoint2d ScanningResolution;         // 0x118 - dots per inch (0 = unknown)
+        public UInt32 DisplayFlags;                 // 0x128
+        public UInt32 RasterLayer;                  // 0x12c
+        public double ViewGamma;                    // 0x130
+        public double PlotGamma;                    // 0x138
+        public UInt32 TintColorIndex;               // 0x140
+        public UInt32 ForegroundColorIndex;         // 0x144
+        public UInt32 BackgroundColorIndex;         // 0x148
+        public UInt32 HighlightColorIndex;          // 0x14c
+        public sbyte Contrast;                      // 0x150 - -128..127, displayed as -1..1
+        public sbyte Brightness;                    // 0x151 - -128..127, displayed as -1..1
+        public byte AllColorsTransparentPercent;    // 0x152 - 0..255 -> 0..1
+        public byte Reserved3;                      // 0x153
+        public byte UnknownFlag154;                 // 0x154 - no public getter; 0/1 in corpus
+        public byte Reserved4;                      // 0x155
+        public UInt16 Reserved5;                    // 0x156
+        // 0x158 is a union selected by ColorMode:
+        //   RGB/RGBA  -> UInt32 TransparentColor
+        //   all other -> four palette/transparency bytes
+        public UInt32 TransparentColor;               // 0x158 (RGB/RGBA only)
+        public byte UnknownTransparentByte;           // 0x158 (other modes)
+        public byte BGTransparentPercent;             // 0x159 (other modes) - 0..255
+        public byte TransparentColorPaletteIndex;     // 0x15a (other modes)
+        public byte TransparentPercent;               // 0x15b (other modes) - 0..255
+        public byte[] RasterHeaderCache;            // 0x15c - 0x200 byte opaque cached block (partly unknown)
+        public UInt32 Reserved6;                    // 0x35c
+        public UInt32 GeoTiffUnitFlags;             // 0x360 - UnitBase bits 0-2, UnitSystem bits 3-5
+        public UInt32 Reserved7;                    // 0x364
+        public UInt32 WorldFileUnitFlags;           // 0x368 - UnitBase bits 0-2, UnitSystem bits 3-5
+        public UInt32 Reserved8;                    // 0x36c
+        public double GeoTiffNumerator;             // 0x370
+        public double GeoTiffDenominator;           // 0x378
+        public double WorldFileNumerator;           // 0x380
+        public double WorldFileDenominator;         // 0x388
+        public double GeoTiffDefaultUnitFactor;     // 0x390
+        public double WorldFileDefaultUnitFactor;   // 0x398
+        public byte[] Reserved9;                    // 0x3a0 - 0x60 bytes
         public string LogicalName;
         public string Description;
         public string FileName;
         public string FullFileName;
         public Linkage[] Linkages;
 
+        public bool IgnoreRotationFlag => (Flags & 0x0001) != 0;
+        // TG_Db stores the inverse: bit 1 means "writable".
+        public bool ReadOnlyFlag => (Flags & 0x0002) == 0;
+        public RasterFrameGeoPriority GeoPriority => (RasterFrameGeoPriority)((Flags >> 2) & 0x3);
+        public bool WUAsGeoTiffDefaultUnitsFlag => (Flags & 0x0080) != 0;
+        public bool UseUnitDefinitionGeoKeyFlag => (Flags & 0x0100) != 0;
+
+        public RasterFrameDrawingPlane DrawingPlane => (RasterFrameDrawingPlane)((DisplayFlags >> 15) & 0x3);
+        public bool TransparentFlag => (DisplayFlags & (1u << 19)) != 0;
+        public bool ClippingFlag => (DisplayFlags & (1u << 21)) != 0;
+        public bool PrintableFlag => (DisplayFlags & (1u << 22)) != 0;
+        public bool InvertFlag => (DisplayFlags & (1u << 23)) != 0;
+        // ODA uses a zero based view index: 0 -> bit 31, 7 -> bit 24.
+        public bool GetDisplayAtViewFlag(int viewIndex) => (DisplayFlags & (1u << (31 - viewIndex))) != 0;
+
+        // Two positions in the opaque cached block are known; the rest is
+        // passed through untouched.
+        public byte CacheByte4 => RasterHeaderCache != null && RasterHeaderCache.Length > 4 ? RasterHeaderCache[4] : (byte)0;
+        public UInt32 CacheTailValue => RasterHeaderCache != null && RasterHeaderCache.Length >= 0x200 ? BitConverter.ToUInt32(RasterHeaderCache, 0x1FC) : 0;
+
+        public double ContrastValue => Contrast < 0 ? Contrast / 128.0 : Contrast / 127.0;
+        public double BrightnessValue => Brightness < 0 ? Brightness / 128.0 : Brightness / 127.0;
+        public double AllColorsTransparentPercentValue => AllColorsTransparentPercent / 255.0;
+        public double BGTransparentPercentValue => BGTransparentPercent / 255.0;
+        public double TransparentPercentValue => TransparentPercent / 255.0;
+
+        public uint GeoTiffUnitBase => GeoTiffUnitFlags & 0x7;
+        public uint GeoTiffUnitSystem => (GeoTiffUnitFlags >> 3) & 0x7;
+        public uint WorldFileUnitBase => WorldFileUnitFlags & 0x7;
+        public uint WorldFileUnitSystem => (WorldFileUnitFlags >> 3) & 0x7;
+
         public RasterFrameElm Read(BinaryReader br)
         {
             // read each field
             Ehdr = new Elm_hdr().Read(br);
             Dhdr = new Disp_hdr().Read(br);
+            // body starts at 0x68
+            Dummy1 = br.ReadUInt32();
+            Dummy2 = br.ReadUInt32();
+            Flags = br.ReadUInt32();
+            Reserved1 = br.ReadUInt32();
+            Transformation = new DMatrix4d().Read(br);
+            PageNumber = br.ReadUInt32();
+            ColorMode = (RasterFrameColorMode)br.ReadUInt16();
+            Dummy3 = br.ReadUInt16();
+            Dummy4 = br.ReadUInt32();
+            Reserved2 = br.ReadUInt32();
+            RasterDimensions = new DPoint2d().Read(br);
+            ScanningResolution = new DPoint2d().Read(br);
+            DisplayFlags = br.ReadUInt32();
+            RasterLayer = br.ReadUInt32();
+            ViewGamma = br.ReadDouble();
+            PlotGamma = br.ReadDouble();
+            TintColorIndex = br.ReadUInt32();
+            ForegroundColorIndex = br.ReadUInt32();
+            BackgroundColorIndex = br.ReadUInt32();
+            HighlightColorIndex = br.ReadUInt32();
+            Contrast = br.ReadSByte();
+            Brightness = br.ReadSByte();
+            AllColorsTransparentPercent = br.ReadByte();
+            Reserved3 = br.ReadByte();
+            UnknownFlag154 = br.ReadByte();
+            Reserved4 = br.ReadByte();
+            Reserved5 = br.ReadUInt16();
+            if (ColorMode == RasterFrameColorMode.RGBMode || ColorMode == RasterFrameColorMode.RGBAMode)
+            {
+                TransparentColor = br.ReadUInt32();
+            }
+            else
+            {
+                UnknownTransparentByte = br.ReadByte();
+                BGTransparentPercent = br.ReadByte();
+                TransparentColorPaletteIndex = br.ReadByte();
+                TransparentPercent = br.ReadByte();
+            }
+            RasterHeaderCache = br.ReadBytes(0x200);
+            Reserved6 = br.ReadUInt32();
+            GeoTiffUnitFlags = br.ReadUInt32();
+            Reserved7 = br.ReadUInt32();
+            WorldFileUnitFlags = br.ReadUInt32();
+            Reserved8 = br.ReadUInt32();
+            GeoTiffNumerator = br.ReadDouble();
+            GeoTiffDenominator = br.ReadDouble();
+            WorldFileNumerator = br.ReadDouble();
+            WorldFileDenominator = br.ReadDouble();
+            GeoTiffDefaultUnitFactor = br.ReadDouble();
+            WorldFileDefaultUnitFactor = br.ReadDouble();
+            Reserved9 = br.ReadBytes(0x60);
             Linkages = V8Linkages.V8GetLinkages(br, Ehdr);
+            // Type 94 has no attribute record; names live in XAttributes 0-7.
             LogicalName = V8Linkages.V8GetStringLinkage(Linkages, LinkageKeyValuesString.STRING_LINKAGE_KEY_LogicalName);
             Description = V8Linkages.V8GetStringLinkage(Linkages, LinkageKeyValuesString.STRING_LINKAGE_KEY_Description);
             FileName = V8Linkages.V8GetStringLinkage(Linkages, LinkageKeyValuesString.STRING_LINKAGE_KEY_FileName);
             FullFileName = V8Linkages.V8GetStringLinkage(Linkages, LinkageKeyValuesString.STRING_LINKAGE_KEY_FullReferencePath);
             return this;
+        }
+
+        private static void DumpNonZero(StreamWriter sw, string ident, byte[] bytes)
+        {
+            if (bytes == null)
+                return;
+            var parts = new List<string>();
+            for (int i = 0; i < bytes.Length; i++)
+            {
+                if (bytes[i] != 0)
+                    parts.Add($"{i:X3}=0x{bytes[i]:X2}");
+            }
+            sw.WriteLine(parts.Count == 0 ? $"{ident}(all zero)" : $"{ident}{string.Join(", ", parts)}");
         }
 
         public void Dump(StreamWriter sw, int level)
@@ -2705,6 +3003,54 @@ namespace v8file.net
             Ehdr.Dump(sw, level + 1);
             sw.WriteLine($"{ident}Dhdr >");
             Dhdr.Dump(sw, level + 1);
+            sw.WriteLine($"{ident}Flags=0x{Flags:X8} (IgnoreRotation={IgnoreRotationFlag}, ReadOnly={ReadOnlyFlag}, GeoPriority={GeoPriority}, WUAsGeoTiffDefaultUnits={WUAsGeoTiffDefaultUnitsFlag}, UseUnitDefinitionGeoKey={UseUnitDefinitionGeoKeyFlag})");
+            sw.WriteLine($"{ident}Dummy1={Dummy1}");
+            sw.WriteLine($"{ident}Dummy2={Dummy2}");
+            sw.WriteLine($"{ident}Transformation >");
+            Transformation.Dump(sw, level + 1);
+            sw.WriteLine($"{ident}PageNumber={PageNumber}");
+            sw.WriteLine($"{ident}ColorMode={(ushort)ColorMode} ({ColorMode})");
+            sw.WriteLine($"{ident}Dummy3={Dummy3}");
+            sw.WriteLine($"{ident}Dummy4={Dummy4}");
+            sw.WriteLine($"{ident}Reserved2={Reserved2}");
+            sw.WriteLine($"{ident}RasterDimensions >");
+            RasterDimensions.Dump(sw, level + 1);
+            sw.WriteLine($"{ident}ScanningResolution >");
+            ScanningResolution.Dump(sw, level + 1);
+            sw.WriteLine($"{ident}DisplayFlags=0x{DisplayFlags:X8} (DrawingPlane={DrawingPlane}, Transparent={TransparentFlag}, Clipping={ClippingFlag}, Printable={PrintableFlag}, Invert={InvertFlag})");
+            for (int view = 0; view < 8; view++)
+            {
+                sw.WriteLine($"{ident}DisplayAtView{view + 1}={GetDisplayAtViewFlag(view)}");
+            }
+            sw.WriteLine($"{ident}RasterLayer={RasterLayer}");
+            sw.WriteLine($"{ident}ViewGamma={ViewGamma}");
+            sw.WriteLine($"{ident}PlotGamma={PlotGamma}");
+            sw.WriteLine($"{ident}TintColorIndex={TintColorIndex}");
+            sw.WriteLine($"{ident}ForegroundColorIndex={ForegroundColorIndex}");
+            sw.WriteLine($"{ident}BackgroundColorIndex={BackgroundColorIndex}");
+            sw.WriteLine($"{ident}HighlightColorIndex={HighlightColorIndex}");
+            sw.WriteLine($"{ident}Contrast={Contrast} ({ContrastValue})");
+            sw.WriteLine($"{ident}Brightness={Brightness} ({BrightnessValue})");
+            sw.WriteLine($"{ident}AllColorsTransparentPercent={AllColorsTransparentPercent} ({AllColorsTransparentPercentValue})");
+            sw.WriteLine($"{ident}UnknownFlag154={UnknownFlag154}");
+            if (ColorMode == RasterFrameColorMode.RGBMode || ColorMode == RasterFrameColorMode.RGBAMode)
+            {
+                sw.WriteLine($"{ident}TransparentColor=0x{TransparentColor:X8}");
+            }
+            else
+            {
+                sw.WriteLine($"{ident}UnknownTransparentByte={UnknownTransparentByte}");
+                sw.WriteLine($"{ident}BGTransparentPercent={BGTransparentPercent} ({BGTransparentPercentValue})");
+                sw.WriteLine($"{ident}TransparentColorPaletteIndex={TransparentColorPaletteIndex}");
+                sw.WriteLine($"{ident}TransparentPercent={TransparentPercent} ({TransparentPercentValue})");
+            }
+            sw.WriteLine($"{ident}RasterHeaderCache > ({RasterHeaderCache?.Length ?? 0} bytes; byte4=0x{CacheByte4:X2}, u32@0x1FC={CacheTailValue})");
+            DumpNonZero(sw, ident + "  ", RasterHeaderCache);
+            sw.WriteLine($"{ident}Reserved6={Reserved6}");
+            sw.WriteLine($"{ident}GeoTiffDefaultUnit > (Base={GeoTiffUnitBase}, System={GeoTiffUnitSystem}, Numerator={GeoTiffNumerator}, Denominator={GeoTiffDenominator}, Factor={GeoTiffDefaultUnitFactor})");
+            sw.WriteLine($"{ident}WorldFileDefaultUnit > (Base={WorldFileUnitBase}, System={WorldFileUnitSystem}, Numerator={WorldFileNumerator}, Denominator={WorldFileDenominator}, Factor={WorldFileDefaultUnitFactor})");
+            sw.WriteLine($"{ident}Reserved9 > ({Reserved9?.Length ?? 0} bytes)");
+            DumpNonZero(sw, ident + "  ", Reserved9);
             if (!string.IsNullOrEmpty(LogicalName))
                 sw.WriteLine($"{ident}LogicalName={LogicalName}");
             if (!string.IsNullOrEmpty(Description))

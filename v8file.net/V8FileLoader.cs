@@ -134,16 +134,22 @@ namespace v8file.net
             long streamPosition = ms.Position;
             while (streamPosition < ms.Length)
             {
+                // Need at least 24 bytes for element header: sign(4) + size(4) + dummy2(4) + dummy3(4) + elementId(8)
+                if (ms.Length - streamPosition < 24)
+                    break;
+
                 Int32 sign = br.ReadInt32();
                 if (sign != 0xa11b)
-                    Debugger.Break();
+                    break;
                 Int32 size = br.ReadInt32();
                 Int32 dummy2 = br.ReadInt32();
                 if (dummy2 != 0xaa)
-                    Debugger.Break();
+                    break;
                 Int32 dummy3 = br.ReadInt32();
                 if (dummy3 != 0x00)
-                    Debugger.Break();
+                    break;
+                if (ms.Length - streamPosition < 8)
+                    break;
                 UInt64 elementId = br.ReadUInt64();
 
                 if (!Xattributes.ContainsKey(elementId))
@@ -155,6 +161,8 @@ namespace v8file.net
                 {
                     sw.Write($"ElementId={elementId} (0x{elementId:X16})");
                 }
+                if (ms.Length - streamPosition < 4)
+                    break;
                 Int32 numXAttributes = br.ReadInt32();
                 if (sw != StreamWriter.Null)
                 {
@@ -193,6 +201,8 @@ namespace v8file.net
                     sw.Flush();
                 }
 
+                if (ms.Length - streamPosition < 4)
+                    break;
                 Int64 dummy4 = br.ReadInt32();
                 streamPosition = ms.Position;
             }
@@ -208,16 +218,22 @@ namespace v8file.net
             long streamPosition = ms.Position;
             while (streamPosition < ms.Length)
             {
+                // Need at least 24 bytes for element header: sign(4) + size(4) + dummy2(4) + dummy3(4) + elementId(8)
+                if (ms.Length - streamPosition < 24)
+                    break;
+
                 Int32 sign = br.ReadInt32();
                 if (sign != 0xa11b)
-                    Debugger.Break();
+                    break;
                 Int32 size = br.ReadInt32();
                 Int32 dummy2 = br.ReadInt32();
                 if (dummy2 != 0xaa)
-                    Debugger.Break();
+                    break;
                 Int32 dummy3 = br.ReadInt32();
                 if (dummy3 != 0x00)
-                    Debugger.Break();
+                    break;
+                if (ms.Length - streamPosition < 8)
+                    break;
                 UInt64 elementId = br.ReadUInt64();
 
                 if (!Xattributes.ContainsKey(elementId))
@@ -227,6 +243,8 @@ namespace v8file.net
 
                 if (sw != StreamWriter.Null)
                     sw.Write("ElementId={0} (0x{0:X16}", elementId, elementId);
+                if (ms.Length - streamPosition < 4)
+                    break;
                 Int32 numXAttributes = br.ReadInt32();
                 if (sw != StreamWriter.Null)
                     sw.WriteLine(" has {0} XAttributes", numXAttributes);
@@ -249,6 +267,8 @@ namespace v8file.net
                     Xattributes[elementId].Add(xAttribute);
                 }
 
+                if (ms.Length - streamPosition < 4)
+                    break;
                 Int64 dummy4 = br.ReadInt32();
                 streamPosition = ms.Position;
             }
@@ -256,38 +276,53 @@ namespace v8file.net
 
         private static XAttribute ReadXAttribute(StreamWriter sw, BinaryReader br)
         {
-            Int32 xAttributeHandler = br.ReadInt32(); // eg 570b0005
-            Int32 attributeId = br.ReadInt32();
-            UInt32 size = br.ReadUInt32();
-            if ((size & 0x80000000) == 0x80000000)
+            try
             {
-                size &= 0x7fffffff;
-            }
-            Int32 dummy2 = br.ReadInt32();
-            byte[] bytes = br.ReadBytes((int)size);
+                Int32 xAttributeHandler = br.ReadInt32(); // eg 570b0005
+                Int32 attributeId = br.ReadInt32();
+                UInt32 size = br.ReadUInt32();
+                if ((size & 0x80000000) == 0x80000000)
+                {
+                    size &= 0x7fffffff;
+                }
+                Int32 dummy2 = br.ReadInt32();
+                byte[] bytes = br.ReadBytes((int)size);
 
-            if (bytes.Length >= 10 && bytes[8] == 0x78 && bytes[9] == 0x9c)
-            {
-                return new XAttribute
+                if (bytes.Length >= 10 && ZlibHelper.IsValidZlibHeader(bytes[8], bytes[9]))
                 {
-                    XAttributeHandler = xAttributeHandler,
-                    AttributeId = attributeId,
-                    Size = size,
-                    Bytes = bytes,
-                    Dummy2 = dummy2,
-                    Data = Decode(bytes)
-                };
+                    return new XAttribute
+                    {
+                        XAttributeHandler = xAttributeHandler,
+                        AttributeId = attributeId,
+                        Size = size,
+                        Bytes = bytes,
+                        Dummy2 = dummy2,
+                        Data = Decode(bytes)
+                    };
+                }
+                else
+                {
+                    return new XAttribute
+                    {
+                        XAttributeHandler = xAttributeHandler,
+                        AttributeId = attributeId,
+                        Size = size,
+                        Bytes = bytes,
+                        Dummy2 = dummy2,
+                        Data = Encoding.Unicode.GetString(bytes, 0, bytes.Length).Replace("\x00", "")
+                    };
+                }
             }
-            else
+            catch
             {
                 return new XAttribute
                 {
-                    XAttributeHandler = xAttributeHandler,
-                    AttributeId = attributeId,
-                    Size = size,
-                    Bytes = bytes,
-                    Dummy2 = dummy2,
-                    Data = Encoding.Unicode.GetString(bytes, 0, bytes.Length).Replace("\x00", "")
+                    XAttributeHandler = 0,
+                    AttributeId = 0,
+                    Size = 0,
+                    Bytes = Array.Empty<byte>(),
+                    Dummy2 = 0,
+                    Data = "<read-failed>"
                 };
             }
         }
@@ -296,7 +331,7 @@ namespace v8file.net
         {
             for (int i = 0; i < bytes.Length - 1; i++)
             {
-                if (bytes[i] == 0x78 && bytes[i + 1] == 0x9C)
+                if (ZlibHelper.IsValidZlibHeader(bytes[i], bytes[i + 1]))
                 {
                     byte[] compressed = new byte[bytes.Length - i];
                     Array.Copy(bytes, i, compressed, 0, bytes.Length - i);
@@ -359,7 +394,14 @@ namespace v8file.net
         {
             dgnFileObj.Caches[modelNum].DgnFileObj = dgnFileObj;
             dgnFileObj.Caches[modelNum].ModelCache.Size = (int)(new FileInfo(fileName).Length);
-            dgnFileObj.Caches[modelNum].ModelCache.Bytes = File.ReadAllBytes(fileName);
+            var cacheBytes = File.ReadAllBytes(fileName);
+            if (cacheBytes.Length >= 2 && ZlibHelper.IsValidZlibHeader(cacheBytes[0], cacheBytes[1]))
+            {
+                try { cacheBytes = Ionic.Zlib.ZlibStream.UncompressBuffer(cacheBytes); }
+                catch { /* keep raw if decompression fails */ }
+            }
+            dgnFileObj.Caches[modelNum].ModelCache.Size = cacheBytes.Length;
+            dgnFileObj.Caches[modelNum].ModelCache.Bytes = cacheBytes;
 
             dgnFileObj.Caches[modelNum].ModelName =
                 V8GetModelNameFromModelCache(modelNum, dgnFileObj.Caches[modelNum].ModelCache);
@@ -387,8 +429,26 @@ namespace v8file.net
 
         private static void V8LoadGraphicAttributeCache(ref DgnCache dgnCache, string fileName, int cacheNum)
         {
-            dgnCache.GraphicAttributesCaches[cacheNum - 1].Size = (int)(new FileInfo(fileName).Length);
-            dgnCache.GraphicAttributesCaches[cacheNum - 1].Bytes = File.ReadAllBytes(fileName);
+            var rawBytes = File.ReadAllBytes(fileName);
+            byte[] cacheBytes = rawBytes;
+            // Attribute cache streams have a 16-byte header followed by zlib-compressed
+            if (rawBytes.Length >= 0x12 && ZlibHelper.IsValidZlibHeader(rawBytes[0x10], rawBytes[0x11]))
+            {
+                try
+                {
+                    var zlibData = new byte[rawBytes.Length - 0x10];
+                    Array.Copy(rawBytes, 0x10, zlibData, 0, zlibData.Length);
+                    cacheBytes = Ionic.Zlib.ZlibStream.UncompressBuffer(zlibData);
+                }
+                catch { cacheBytes = rawBytes; }
+            }
+            else if (rawBytes.Length >= 2 && ZlibHelper.IsValidZlibHeader(rawBytes[0], rawBytes[1]))
+            {
+                try { cacheBytes = Ionic.Zlib.ZlibStream.UncompressBuffer(rawBytes); }
+                catch { cacheBytes = rawBytes; }
+            }
+            dgnCache.GraphicAttributesCaches[cacheNum - 1].Size = cacheBytes.Length;
+            dgnCache.GraphicAttributesCaches[cacheNum - 1].Bytes = cacheBytes;
         }
 
         private static void V8LoadControlAttributesCaches(ref DgnCache dgnCache, int modelNum)
@@ -407,8 +467,26 @@ namespace v8file.net
 
         private static void V8LoadControlAttributeCache(ref DgnCache dgnCache, string fileName, int cacheNum)
         {
-            dgnCache.ControlAttributesCaches[cacheNum - 1].Size = (int)(new FileInfo(fileName).Length);
-            dgnCache.ControlAttributesCaches[cacheNum - 1].Bytes = File.ReadAllBytes(fileName);
+            var rawBytes = File.ReadAllBytes(fileName);
+            byte[] cacheBytes = rawBytes;
+            // Attribute cache streams have a 16-byte header followed by zlib-compressed
+            if (rawBytes.Length >= 0x12 && ZlibHelper.IsValidZlibHeader(rawBytes[0x10], rawBytes[0x11]))
+            {
+                try
+                {
+                    var zlibData = new byte[rawBytes.Length - 0x10];
+                    Array.Copy(rawBytes, 0x10, zlibData, 0, zlibData.Length);
+                    cacheBytes = Ionic.Zlib.ZlibStream.UncompressBuffer(zlibData);
+                }
+                catch { cacheBytes = rawBytes; }
+            }
+            else if (rawBytes.Length >= 2 && ZlibHelper.IsValidZlibHeader(rawBytes[0], rawBytes[1]))
+            {
+                try { cacheBytes = Ionic.Zlib.ZlibStream.UncompressBuffer(rawBytes); }
+                catch { cacheBytes = rawBytes; }
+            }
+            dgnCache.ControlAttributesCaches[cacheNum - 1].Size = cacheBytes.Length;
+            dgnCache.ControlAttributesCaches[cacheNum - 1].Bytes = cacheBytes;
         }
 
         private static void V8LoadGraphicCaches(ref DgnCache dgnCache, int modelNum)
@@ -427,8 +505,26 @@ namespace v8file.net
 
         private static void V8LoadGraphicCache(ref DgnCache dgnCache, string fileName, int cacheNum)
         {
-            dgnCache.GraphicCaches[cacheNum - 1].Size = (int)(new FileInfo(fileName).Length);
-            dgnCache.GraphicCaches[cacheNum - 1].Bytes = File.ReadAllBytes(fileName);
+            var rawBytes = File.ReadAllBytes(fileName);
+            byte[] cacheBytes = rawBytes;
+            // Graphic cache streams have a 16-byte header followed by zlib-compressed
+            if (rawBytes.Length >= 0x12 && ZlibHelper.IsValidZlibHeader(rawBytes[0x10], rawBytes[0x11]))
+            {
+                try
+                {
+                    var zlibData = new byte[rawBytes.Length - 0x10];
+                    Array.Copy(rawBytes, 0x10, zlibData, 0, zlibData.Length);
+                    cacheBytes = Ionic.Zlib.ZlibStream.UncompressBuffer(zlibData);
+                }
+                catch { cacheBytes = rawBytes; }
+            }
+            else if (rawBytes.Length >= 2 && ZlibHelper.IsValidZlibHeader(rawBytes[0], rawBytes[1]))
+            {
+                try { cacheBytes = Ionic.Zlib.ZlibStream.UncompressBuffer(rawBytes); }
+                catch { cacheBytes = rawBytes; }
+            }
+            dgnCache.GraphicCaches[cacheNum - 1].Size = cacheBytes.Length;
+            dgnCache.GraphicCaches[cacheNum - 1].Bytes = cacheBytes;
         }
 
         private static void V8LoadControlCaches(ref DgnCache dgnCache, int modelNum)
@@ -453,12 +549,21 @@ namespace v8file.net
 
         private static string V8GetModelNameFromModelCache(int modelNum, Cache modelCache)
         {
-            using MemoryStream ms = new(modelCache.Bytes);
-            using BinaryReader br = new(ms);
-            ms.Seek(0x1004, SeekOrigin.Begin);
-            var modelHeaderElm = new ModelHeaderElm().Read(br);
-            string modelName = V8Linkages.V8GetStringLinkage(modelHeaderElm.Linkages, LinkageKeyValuesString.STRING_LINKAGE_KEY_Name);
-            return modelName;
+            try
+            {
+                using MemoryStream ms = new(modelCache.Bytes);
+                using BinaryReader br = new(ms);
+                if (ms.Length < 0x1004 + 32)
+                    return string.Empty;
+                ms.Seek(0x1004, SeekOrigin.Begin);
+                var modelHeaderElm = new ModelHeaderElm().Read(br);
+                string modelName = V8Linkages.V8GetStringLinkage(modelHeaderElm.Linkages, LinkageKeyValuesString.STRING_LINKAGE_KEY_Name);
+                return modelName;
+            }
+            catch
+            {
+                return string.Empty;
+            }
         }
 
         public static void V8LoadNonModels(ref DgnFileObj dgnFileObj)

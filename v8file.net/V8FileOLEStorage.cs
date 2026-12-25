@@ -397,7 +397,7 @@ namespace v8file.net
             isEOFCache = 0;
             for (int i = 0; i < length - 1; i++)
             {
-                if (buf[i] == 0x78 && buf[i + 1] == 0x5E)
+                if (ZlibHelper.IsValidZlibHeader(buf[i], buf[i + 1]))
                 {
                     byte[] compressed = new byte[length - i];
                     Array.Copy(buf, i, compressed, 0, length - i);
@@ -408,9 +408,6 @@ namespace v8file.net
                     }
                     catch (Exception ex) when (ex is Ionic.Zlib.ZlibException or InvalidDataException)
                     {
-                        // v8file.cpp calls uncompress() and ignores its return code:
-                        // a false-positive 0x78 0x5E in a non-cache stream leaves an
-                        // empty output file instead of aborting the whole dump.
                         Logger.Debug("Stream {0}: zlib decode failed at offset {1}: {2}", streamName, i, ex.Message);
                         using FileStream fs = File.Create(streamName);
                         return MError;
@@ -613,13 +610,11 @@ namespace v8file.net
                         }
                         else
                         {
-                            //byte[] hdr = new byte[2] { 0x78, 0x5E };
                             byte[] hdr = Array.Empty<byte>();
                             var prefixFileName = "prefix@" + fileName;
                             if (File.Exists(prefixFileName))
                             {
                                 byte[] prefix = File.ReadAllBytes(prefixFileName);
-                                //Array.Fill<byte>(prefix, 0, 0, 4);
                                 byte[] compressedBytes = Compress(bytes);
                                 var outputBytes = prefix.Concat(hdr).Concat(compressedBytes).ToArray();
                                 storage.DataStreams.Add(node.Text, outputBytes);
@@ -926,5 +921,49 @@ namespace v8file.net
         public string FullName => Path + Name;
 
         public override string ToString() => $"{Path},{Name},{NumElementsInCache},{IsEOFCache}";
+    }
+
+    public static class ZlibHelper
+    {
+        /// <summary>
+        /// Validates whether two bytes form a valid RFC 1950 zlib header.
+        /// </summary>
+        /// <param name="cmf">First byte (Compression Method and Flags).</param>
+        /// <param name="flg">Second byte (Flags).</param>
+        /// <param name="allowPresetDictionary">
+        /// If false, rejects headers with FDICT set (unsupported by standard .NET ZLibStream).
+        /// </param>
+        public static bool IsValidZlibHeader(byte cmf, byte flg, bool allowPresetDictionary = false)
+        {
+            // 1. Compression Method (lower 4 bits) must be 8 (DEFLATE)
+            int compressionMethod = cmf & 0x0F;
+            if (compressionMethod != 8)
+                return false;
+
+            // 2. Compression Info / Window Size (upper 4 bits) must be <= 7 (max 32KB window)
+            int windowInfo = cmf >> 4;
+            if (windowInfo > 7)
+                return false;
+
+            // 3. Optional: Check FDICT (bit 5 of FLG). If set, a 4-byte Adler-32 dict ID follows.
+            bool hasDictionary = (flg & 0x20) != 0;
+            if (!allowPresetDictionary && hasDictionary)
+                return false;
+
+            // 4. Combined 16-bit big-endian integer must be cleanly divisible by 31
+            int header = (cmf << 8) | flg;
+            return (header % 31) == 0;
+        }
+
+        /// <summary>
+        /// Overload accepting a ReadOnlySpan<byte> (e.g., from a file buffer or network packet).
+        /// </summary>
+        public static bool IsValidZlibHeader(ReadOnlySpan<byte> data, bool allowPresetDictionary = false)
+        {
+            if (data.Length < 2)
+                return false;
+
+            return IsValidZlibHeader(data[0], data[1], allowPresetDictionary);
+        }
     }
 }

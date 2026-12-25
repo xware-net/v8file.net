@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Data.SqlTypes;
 using System.Diagnostics;
@@ -1520,16 +1520,34 @@ namespace v8file.net
             this.LinkageHeader = linkage.LinkageHeader;
             this.Is3d = linkage.Is3d;
             this.Data = linkage.Data;
-            BinaryReader br = new(new MemoryStream(data), Encoding.UTF8);
+
+            using var ms = new MemoryStream(data);
+            using BinaryReader br = new(ms, Encoding.UTF8);
+
             Key = (LinkageKeyValuesString)br.ReadInt32();
             Length = br.ReadInt32();
-            if ((data[8] == 0xff) && (data[9] == 0xfe) && (data[10] == 0x01) && (data[11] == 0x00))
+
+            Encoding encoding = Encoding.Unicode;
+            int bomSize = 0;
+
+            if (data.Length >= 12 && data[8] == 0xFF && data[9] == 0xFE && data[10] == 0x01 && data[11] == 0x00)
             {
-                // skip UTF32 LE BOM
-                br.ReadInt32();
-                Length -= 4;
+                encoding = Encoding.UTF32;
+                bomSize = 4;
             }
-            String = System.Text.Encoding.UTF8.GetString(br.ReadBytes(Length));
+            else if (data.Length >= 10 && data[8] == 0xFF && data[9] >= 0xFD)
+            {
+                encoding = Encoding.Unicode;
+                bomSize = 2;
+            }
+
+            if (bomSize > 0)
+            {
+                br.ReadBytes(bomSize);
+                Length -= bomSize;
+            }
+
+            String = encoding.GetString(br.ReadBytes(Length));
         }
 
         public void Dump(StreamWriter sw, int level)
@@ -1539,8 +1557,7 @@ namespace v8file.net
             sw.WriteLine($"{ident}  Key={Key}, Value=\"{String}\"");
         }
     }
-
-    public class DepLinkage : Linkage
+public class DepLinkage : Linkage
     {
         /// <summary>
         /// DependencyManagerAppid.h: reference to tag set definition (0x2717).

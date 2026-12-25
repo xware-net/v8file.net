@@ -45,12 +45,16 @@ namespace OpenMcdf.Extensions.OLEProperties
             var currPos = br.BaseStream.Position;
 
             PropertyContext = new PropertyContext();
-            var codePageOffset = (int)(propertySetOffset + PropertyIdentifierAndOffsets.Where(pio => pio.PropertyIdentifier == 1).First().Offset);
-            br.BaseStream.Seek(codePageOffset, SeekOrigin.Begin);
+            var codePageProp = PropertyIdentifierAndOffsets.FirstOrDefault(pio => pio.PropertyIdentifier == 1);
+            if (codePageProp != null)
+            {
+                var codePageOffset = (int)(propertySetOffset + codePageProp.Offset);
+                br.BaseStream.Seek(codePageOffset, SeekOrigin.Begin);
 
-            VTPropertyType vType = (VTPropertyType)br.ReadUInt16();
-            br.ReadUInt16(); // Ushort Padding
-            PropertyContext.CodePage = (int)(ushort)br.ReadInt16();
+                VTPropertyType vType = (VTPropertyType)br.ReadUInt16();
+                br.ReadUInt16(); // Ushort Padding
+                PropertyContext.CodePage = (int)(ushort)br.ReadInt16();
+            }
 
             br.BaseStream.Position = currPos;
         }

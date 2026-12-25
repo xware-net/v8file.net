@@ -25,7 +25,10 @@ namespace v8file.net
             }
 
             // seek at beginning of attributes
-            br.BaseStream.Seek(ehdr.HeaderPosition + 2 * ehdr.AttrOffset, SeekOrigin.Begin);
+            long attrStart = ehdr.HeaderPosition + 2 * ehdr.AttrOffset;
+            if (attrStart < 0 || attrStart > br.BaseStream.Length - 4)
+                return linkages;
+            br.BaseStream.Seek(attrStart, SeekOrigin.Begin);
             int i = 0;
             while (i < attributesSize)
             {
@@ -33,6 +36,8 @@ namespace v8file.net
                 // attribute-word bound (na), so a linkage that claims more
                 // words than remain must not be read as a linkage.
                 var headerPosition = br.BaseStream.Position;
+                if (headerPosition > br.BaseStream.Length - 4)
+                    break;
                 var probe = new LinkageHeader().Read(br);
                 br.BaseStream.Seek(headerPosition, SeekOrigin.Begin);
 

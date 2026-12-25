@@ -235,6 +235,8 @@ namespace v8file.net
 
         public static void WriteOut(byte[] bytes, string fileName, int elementType, string elementId, string levelId)
         {
+            if (bytes == null || bytes.Length < 24)
+                return;
             // get actual element id from bytes
             BinaryReader br = new(new MemoryStream(bytes));
             var actualType = br.ReadInt16();
@@ -309,6 +311,8 @@ namespace v8file.net
 
         public static void WriteOutAttr(byte[] bytes, string fileName, int elementType, string elementId, string levelId, Linkage linkage)
         {
+            if (bytes == null || bytes.Length < 24)
+                return;
             // get actual element id from bytes
             BinaryReader br = new(new MemoryStream(bytes));
             var actualType = br.ReadInt16();
