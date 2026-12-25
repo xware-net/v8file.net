@@ -2004,7 +2004,7 @@ namespace v8file.net
         public UInt32 Dummy28;  // 0x124 - always 0; meaning unknown
         public UInt32 Dummy29;  // 0x128 - always 0; meaning unknown
         public UInt32 FontNumber;  // 0x12c
-        public UInt32 Dummy30;  // 0x130 - always 0; meaning unknown
+        public TextElementJustification Justification;  // 0x130 - always 0; meaning unknown
         public UInt32 Dummy31;  // 0x134 - always 0; meaning unknown
         public UInt32 ValueLength;  // 0x138, byte length of the inline tag value    
         public UInt32 Dummy33;  // 0x13c - always 0; meaning unknown
@@ -2066,7 +2066,7 @@ namespace v8file.net
             Dummy28 = br.ReadUInt32();
             Dummy29 = br.ReadUInt32();
             FontNumber = br.ReadUInt32();
-            Dummy30 = br.ReadUInt32();
+            Justification = (TextElementJustification)br.ReadUInt32();
             Dummy31 = br.ReadUInt32();
             ValueLength = br.ReadUInt32();
             Dummy33 = br.ReadUInt32();
@@ -2180,7 +2180,7 @@ namespace v8file.net
             sw.WriteLine($"{ident}Dummy28={Dummy28}");
             sw.WriteLine($"{ident}Dummy29={Dummy29}");
             sw.WriteLine($"{ident}FontNumber={FontNumber}");
-            sw.WriteLine($"{ident}Dummy30={Dummy30}");
+            sw.WriteLine($"{ident}Justification={Justification}");
             sw.WriteLine($"{ident}Dummy31={Dummy31}");
             sw.WriteLine($"{ident}ValueLength={ValueLength}");
             sw.WriteLine($"{ident}Dummy33={Dummy33}");
