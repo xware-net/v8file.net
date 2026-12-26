@@ -1989,7 +1989,7 @@ namespace v8file.net
         public UInt64 TagSetElementId; // resolved from the DEPENDENCYAPPID_TagSetDef (0x2717) dependency linkage
         // Dummy18 (0xd4): flags field. Default=0. Bit 16 (0x10000) = UseInterCharSpacingFlag.
         public UInt32 TextFlags;    // 0xd4 - flags: default=0; 65536 when UseInterCharSpacingFlag=true
-        public UInt32 Dummy19;  // 0xd8 - always 0; meaning unknown
+        public UInt32 Dummy19;  // 0xd8 - always 0; meaning unknown, slant???
         public UInt32 Dummy20;  // 0xdc - always 0; meaning unknown
         public UInt32 Dummy21;  // 0xe0 - always 0; meaning unknown
         public UInt32 Dummy22;  // 0xe4 - always 0; meaning unknown
@@ -2001,7 +2001,7 @@ namespace v8file.net
         public double HeightMultiplier; // 0xf8 - scaled double; prop 16 (HeightMultiplier=3.5) → 5833333.333333334
         public T_Adouble[] Quat;    // 0x100
         public UInt32 Dummy27;  // 0x120 - always 0; meaning unknown
-        public UInt32 Dummy28;  // 0x124 - always 0; meaning unknown
+        public UInt32 TextStyleId;  // 0x124 - always 0; meaning unknown
         public UInt32 Dummy29;  // 0x128 - always 0; meaning unknown
         public UInt32 FontNumber;  // 0x12c
         public TextElementJustification Justification;  // 0x130 - always 0; meaning unknown
