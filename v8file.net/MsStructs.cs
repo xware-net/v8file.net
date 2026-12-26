@@ -1995,16 +1995,14 @@ namespace v8file.net
         public UInt32 Dummy22;  // 0xe4 - always 0; meaning unknown
         public UInt32 Dummy23;  // 0xe8 - always 0; meaning unknown
         public UInt32 Dummy24;  // 0xec - always 0; meaning unknown
-        // Dummy25 (0xf0): LengthMultiplier stored as scaled double (value × ~1666666.67).
-        public double LengthMultiplier; // 0xf0 - scaled double; prop 15 (LengthMultiplier=2.5) → 4166666.666666667
-        // Dummy26 (0xf8): HeightMultiplier stored as scaled double (value × ~1666666.67).
-        public double HeightMultiplier; // 0xf8 - scaled double; prop 16 (HeightMultiplier=3.5) → 5833333.333333334
+        public double LengthMultiplier; // 0xf0
+        public double HeightMultiplier; // 0xf8
         public T_Adouble[] Quat;    // 0x100
         public UInt32 Dummy27;  // 0x120 - always 0; meaning unknown
         public UInt32 TextStyleId;  // 0x124 - always 0; meaning unknown
         public UInt32 Dummy29;  // 0x128 - always 0; meaning unknown
         public UInt32 FontNumber;  // 0x12c
-        public TextElementJustification Justification;  // 0x130 - always 0; meaning unknown
+        public TextElementJustification Justification;  // 0x130
         public UInt32 Dummy31;  // 0x134 - always 0; meaning unknown
         public UInt32 ValueLength;  // 0x138, byte length of the inline tag value    
         public UInt32 Dummy33;  // 0x13c - always 0; meaning unknown
@@ -2063,7 +2061,7 @@ namespace v8file.net
                 Quat[i] = br.ReadDouble();
             }
             Dummy27 = br.ReadUInt32();
-            Dummy28 = br.ReadUInt32();
+            TextStyleId = br.ReadUInt32();
             Dummy29 = br.ReadUInt32();
             FontNumber = br.ReadUInt32();
             Justification = (TextElementJustification)br.ReadUInt32();
@@ -2177,7 +2175,7 @@ namespace v8file.net
                 sw.WriteLine($"{ident}Quat[{i}]={Quat[i]}");
             }
             sw.WriteLine($"{ident}Dummy27={Dummy27}");
-            sw.WriteLine($"{ident}Dummy28={Dummy28}");
+            sw.WriteLine($"{ident}TextStyleId={TextStyleId}");
             sw.WriteLine($"{ident}Dummy29={Dummy29}");
             sw.WriteLine($"{ident}FontNumber={FontNumber}");
             sw.WriteLine($"{ident}Justification={Justification}");

@@ -1231,11 +1231,11 @@ namespace v8file.net
 
                 // seek to next element
                 long nextElementPos = pos + 2L * ehdr.ElementSize + 4;
-                if (nextElementPos < 0 || nextElementPos > cache.Size || nextElementPos <= pos)
-                {
-                    // corrupt element size; stop scanning this cache
-                    break;
-                }
+                //if (nextElementPos < 0 || nextElementPos > cache.Size || nextElementPos <= pos)
+                //{
+                //    // corrupt element size; stop scanning this cache
+                //    break;
+                //}
                 pos = (int)nextElementPos;
                 // do we have a complex header element ??
                 int nextPos = pos;

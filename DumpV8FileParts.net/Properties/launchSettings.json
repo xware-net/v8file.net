@@ -3,7 +3,7 @@
     "DumpV8FileParts.net": {
       "commandName": "Executable",
       "executablePath": "c:\\temp\\v8file.net\\DumpV8FileParts.net\\bin\\Debug\\net8.0-windows\\DumpV8FileParts.net.exe",
-      "commandLineArgs": "-f \"test_37.dgn\" -o \"outdir\" -t 37"
+      "commandLineArgs": "-f \"test_rot_37.dgn\" -o \"test_rot_outdir\" -t 37"
     }
   }
 }
