@@ -1978,7 +1978,7 @@ namespace v8file.net
         public UInt32 Dummy10;  // 0x8c - always 0; meaning unknown
         public UInt32 Dummy11;  // 0x90 - always 0; meaning unknown
         public UInt32 Dummy12;  // 0x94 - always 0; meaning unknown
-        public UInt16 Dummy13;  // 0x98 - always 3; constant across all samples
+        public UInt16 Dummy13;  // 0x98 - always 3; constant across all samples (version???)
         // Dummy14 (0x9a): flags field. Default=3. Bit 3 (0x08) = JustificationUsedFlag? Bit 4 (0x10) = HideForSharedCellFlag.
         public UInt16 TagFlags;       // 0x9a - flags: default=3; 19 when HideForSharedCellFlag=true; 11 when Justification=kCenterCenter
         public UInt32 Dummy15;  // 0x9c - always 0; meaning unknown
@@ -1989,12 +1989,9 @@ namespace v8file.net
         public UInt64 TagSetElementId; // resolved from the DEPENDENCYAPPID_TagSetDef (0x2717) dependency linkage
         // Dummy18 (0xd4): flags field. Default=0. Bit 16 (0x10000) = UseInterCharSpacingFlag.
         public UInt32 TextFlags;    // 0xd4 - flags: default=0; 65536 when UseInterCharSpacingFlag=true
-        public UInt32 Dummy19;  // 0xd8 - always 0; meaning unknown, slant???
-        public UInt32 Dummy20;  // 0xdc - always 0; meaning unknown
-        public UInt32 Dummy21;  // 0xe0 - always 0; meaning unknown
-        public UInt32 Dummy22;  // 0xe4 - always 0; meaning unknown
-        public UInt32 Dummy23;  // 0xe8 - always 0; meaning unknown
-        public UInt32 Dummy24;  // 0xec - always 0; meaning unknown
+        public T_Adouble Slant;  // 0xd8 - always 0; meaning unknown, slant???
+        public T_Adouble CharacterSpacing;  // 0xe0
+        public T_Adouble UnderlineSpacing;  // 0xe8 - always 0; meaning unknown
         public double LengthMultiplier; // 0xf0
         public double HeightMultiplier; // 0xf8
         public T_Adouble[] Quat;    // 0x100
@@ -2047,12 +2044,9 @@ namespace v8file.net
             TagDefinitionId = br.ReadUInt16();
             TagType = br.ReadUInt16();
             TextFlags = br.ReadUInt32();
-            Dummy19 = br.ReadUInt32();
-            Dummy20 = br.ReadUInt32();
-            Dummy21 = br.ReadUInt32();
-            Dummy22 = br.ReadUInt32();
-            Dummy23 = br.ReadUInt32();
-            Dummy24 = br.ReadUInt32();
+            Slant = br.ReadDouble();
+            CharacterSpacing = br.ReadDouble();
+            UnderlineSpacing = br.ReadDouble();
             LengthMultiplier = br.ReadDouble();
             HeightMultiplier = br.ReadDouble();
             Quat = new T_Adouble[4];
@@ -2162,12 +2156,9 @@ namespace v8file.net
             sw.WriteLine($"{ident}TagDefinitionId={TagDefinitionId}");   // 0xD0: id inside the tag-set element referenced by the 0x56D0 dependency linkage
             sw.WriteLine($"{ident}TagType={TagType} ({TagUtils.GetTagTypeName(TagType)})");
             sw.WriteLine($"{ident}TextFlags={TextFlags} (UseInterCharSpacing={UseInterCharSpacingFlag})");
-            sw.WriteLine($"{ident}Dummy19={Dummy19}");
-            sw.WriteLine($"{ident}Dummy20={Dummy20}");
-            sw.WriteLine($"{ident}Dummy21={Dummy21}");
-            sw.WriteLine($"{ident}Dummy22={Dummy22}");
-            sw.WriteLine($"{ident}Dummy23={Dummy23}");
-            sw.WriteLine($"{ident}Dummy24={Dummy24}");
+            sw.WriteLine($"{ident}Slant={Slant}");
+            sw.WriteLine($"{ident}CharacterSpacing={CharacterSpacing}");
+            sw.WriteLine($"{ident}UnderlineSpacing={UnderlineSpacing}");
             sw.WriteLine($"{ident}LengthMultiplier={LengthMultiplier} (unscaled={LengthMultiplierValue})");
             sw.WriteLine($"{ident}HeightMultiplier={HeightMultiplier} (unscaled={HeightMultiplierValue})");
             for (int i = 0; i < 4; i++)
