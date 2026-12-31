@@ -1979,23 +1979,20 @@ namespace v8file.net
         public UInt32 Dummy11;  // 0x90 - always 0; meaning unknown
         public UInt32 Dummy12;  // 0x94 - always 0; meaning unknown
         public UInt16 Dummy13;  // 0x98 - always 3; constant across all samples (version???)
-        // Dummy14 (0x9a): flags field. Default=3. Bit 3 (0x08) = JustificationUsedFlag? Bit 4 (0x10) = HideForSharedCellFlag.
         public UInt16 TagFlags;       // 0x9a - flags: default=3; 19 when HideForSharedCellFlag=true; 11 when Justification=kCenterCenter
         public UInt32 Dummy15;  // 0x9c - always 0; meaning unknown
         public DPoint3d Origin; // 0xa0
         public DPoint3d Offset; // 0xb8
         public UInt16 TagDefinitionId;  // 0xd0, definition id inside the tag set
         public UInt16 TagType;  // 0xd2, TagType (MS_TAGTYPE_*); proven by changing a CHAR tag to LINT through the SDK (1 -> 3)
-        public UInt64 TagSetElementId; // resolved from the DEPENDENCYAPPID_TagSetDef (0x2717) dependency linkage
-        // Dummy18 (0xd4): flags field. Default=0. Bit 16 (0x10000) = UseInterCharSpacingFlag.
-        public UInt32 TextFlags;    // 0xd4 - flags: default=0; 65536 when UseInterCharSpacingFlag=true
+        public UInt32 TextFlags;    // 0xd4 - text formatting flags bitfield. Bits: 16=UseInterCharSpacing, 17=FixedWidthSpacing, 18=Underlined, 19=UseSlant, 20=Vertical, 21=RightToLeft, 22=ReverseMLine, 23=Kerning, 24=UseCodepage (inferred), 25=UseShxBigFont (inferred), 28=Subscript, 29=Superscript, 31=UseTextStyle. Bits 26-27, 30 unassigned/gap.
         public T_Adouble Slant;  // 0xd8 - always 0; meaning unknown, slant???
         public T_Adouble CharacterSpacing;  // 0xe0
         public T_Adouble UnderlineSpacing;  // 0xe8 - always 0; meaning unknown
         public double LengthMultiplier; // 0xf0
         public double HeightMultiplier; // 0xf8
         public T_Adouble[] Quat;    // 0x100
-        public UInt32 Dummy27;  // 0x120 - always 0; meaning unknown
+        public UInt32 FormattingFlags;  // 0x120 - formatting flags bitfield
         public UInt32 TextStyleId;  // 0x124 - always 0; meaning unknown
         public UInt32 Dummy29;  // 0x128 - always 0; meaning unknown
         public UInt32 FontNumber;  // 0x12c
@@ -2010,13 +2007,51 @@ namespace v8file.net
         public bool HideForSharedCellFlag => (TagFlags & 0x10u) != 0;
         /// <summary>TagFlags bit 3 (0x08): set when Justification=kCenterCenter.</summary>
         public bool JustificationCenterFlag => (TagFlags & 0x08u) != 0;
-        /// <summary>TextFlags bit 16 (0x10000): UseInterCharSpacingFlag.</summary>
-        public bool UseInterCharSpacingFlag => (TextFlags & 0x10000u) != 0;
+        /// <summary>TextFlags bit 16 (0x00010000): UseInterCharSpacingFlag.</summary>
+        public bool UseInterCharSpacingFlag => (TextFlags & 0x00010000u) != 0;
+        /// <summary>TextFlags bit 17 (0x00020000): FixedWidthSpacing.</summary>
+        public bool FixedWidthSpacingFlag => (TextFlags & 0x00020000u) != 0;
+        /// <summary>TextFlags bit 18 (0x00040000): Underlined.</summary>
+        public bool UnderlinedFlag => (TextFlags & 0x00040000u) != 0;
+        /// <summary>TextFlags bit 19 (0x00080000): UseSlant.</summary>
+        public bool UseSlantFlag => (TextFlags & 0x00080000u) != 0;
+        /// <summary>TextFlags bit 20 (0x00100000): Vertical.</summary>
+        public bool VerticalFlag => (TextFlags & 0x00100000u) != 0;
+        /// <summary>TextFlags bit 21 (0x00200000): RightToLeft.</summary>
+        public bool RightToLeftFlag => (TextFlags & 0x00200000u) != 0;
+        /// <summary>TextFlags bit 22 (0x00400000): ReverseMLine.</summary>
+        public bool ReserveMLineFlag => (TextFlags & 0x00400000u) != 0;
+        /// <summary>TextFlags bit 23 (0x00800000): Kerning.</summary>
+        public bool KerningFlag => (TextFlags & 0x00800000u) != 0;
+        /// <summary>TextFlags bit 24 (0x01000000): UseCodepage. Inferred from ODA Toolkit DgTagElement.h macro order; not confirmed by any test bin file.</summary>
+        public bool UseCodepageFlag => (TextFlags & 0x01000000u) != 0;
+        /// <summary>TextFlags bit 25 (0x02000000): UseShxBigFont. Inferred from ODA Toolkit DgTagElement.h macro order; not confirmed by any test bin file.</summary>
+        public bool UseShxBigFontFlag => (TextFlags & 0x02000000u) != 0;
+        /// <summary>TextFlags bit 28 (0x10000000): Subscript.</summary>
+        public bool SubscriptFlag => (TextFlags & 0x10000000u) != 0;
+        /// <summary>TextFlags bit 29 (0x20000000): Superscript.</summary>
+        public bool SuperscriptFlag => (TextFlags & 0x20000000u) != 0;
+        /// <summary>TextFlags bit 31 (0x80000000): UseTextStyle.</summary>
+        public bool UseTextStyleFlag => (TextFlags & 0x80000000u) != 0;
+        /// <summary>FormattingFlags bit 0 (0x00000001): Overline.</summary>
+        public bool OverlineFlag => (FormattingFlags & 0x00000001u) != 0;
+        /// <summary>FormattingFlags bit 12 (0x00001000): FullJustification.</summary>
+        public bool FullJustificationFlag => (FormattingFlags & 0x00001000u) != 0;
+        /// <summary>FormattingFlags bit 14 (0x00004000): AcadInterCharSpacing.</summary>
+        public bool AcadInterCharSpacingFlag => (FormattingFlags & 0x00004000u) != 0;
+        /// <summary>FormattingFlags bit 15 (0x00008000): Bold.</summary>
+        public bool BoldFlag => (FormattingFlags & 0x00008000u) != 0;
+        /// <summary>FormattingFlags bit 24 (0x01000000): Backwards.</summary>
+        public bool BackwardsFlag => (FormattingFlags & 0x01000000u) != 0;
+        /// <summary>FormattingFlags bit 25 (0x02000000): UpsideDown.</summary>
+        public bool UpsideDownFlag => (FormattingFlags & 0x02000000u) != 0;
+        /// <summary>FormattingFlags bit 26 (0x04000000): AcadFittedText.</summary>
+        public bool AcadFittedTextFlag => (FormattingFlags & 0x04000000u) != 0;
         /// <summary>Unscaled LengthMultiplier value (stored as scaled double at 0xF0).</summary>
         public double LengthMultiplierValue => LengthMultiplier / 1666666.666666667;
         /// <summary>Unscaled HeightMultiplier value (stored as scaled double at 0xF8).</summary>
         public double HeightMultiplierValue => HeightMultiplier / 1666666.666666667;
-
+        public UInt64 TagSetElementId;
         public Linkage[] Linkages;
 
         public AttributeElm Read(BinaryReader br)
@@ -2054,7 +2089,7 @@ namespace v8file.net
             {
                 Quat[i] = br.ReadDouble();
             }
-            Dummy27 = br.ReadUInt32();
+            FormattingFlags = br.ReadUInt32();
             TextStyleId = br.ReadUInt32();
             Dummy29 = br.ReadUInt32();
             FontNumber = br.ReadUInt32();
@@ -2147,7 +2182,9 @@ namespace v8file.net
             sw.WriteLine($"{ident}Dummy11={Dummy11}");
             sw.WriteLine($"{ident}Dummy12={Dummy12}");
             sw.WriteLine($"{ident}Dummy13={Dummy13}");
-            sw.WriteLine($"{ident}TagFlags={TagFlags} (HideForSharedCell={HideForSharedCellFlag}, JustCenter={JustificationCenterFlag})");
+            sw.WriteLine($"{ident}TagFlags=0x{TagFlags:X4} >");
+            sw.WriteLine($"{ident}  HideForSharedCellFlag={HideForSharedCellFlag}");
+            sw.WriteLine($"{ident}  JustificationCenterFlag={JustificationCenterFlag}");
             sw.WriteLine($"{ident}Dummy15={Dummy15}");
             sw.WriteLine($"{ident}Origin >");
             Origin.Dump(sw, level + 1);
@@ -2155,7 +2192,20 @@ namespace v8file.net
             Offset.Dump(sw, level + 1);
             sw.WriteLine($"{ident}TagDefinitionId={TagDefinitionId}");   // 0xD0: id inside the tag-set element referenced by the 0x56D0 dependency linkage
             sw.WriteLine($"{ident}TagType={TagType} ({TagUtils.GetTagTypeName(TagType)})");
-            sw.WriteLine($"{ident}TextFlags={TextFlags} (UseInterCharSpacing={UseInterCharSpacingFlag})");
+            sw.WriteLine($"{ident}TextFlags=0x{TextFlags:X8}");
+            sw.WriteLine($"{ident}  UseInterCharSpacingFlag={UseInterCharSpacingFlag}");
+            sw.WriteLine($"{ident}  FixedWidthSpacingFlag={FixedWidthSpacingFlag}");
+            sw.WriteLine($"{ident}  UnderlinedFlag={UnderlinedFlag}");
+            sw.WriteLine($"{ident}  UseSlantFlag={UseSlantFlag}");
+            sw.WriteLine($"{ident}  VerticalFlag={VerticalFlag}");
+            sw.WriteLine($"{ident}  RightToLeftFlag={RightToLeftFlag}");
+            sw.WriteLine($"{ident}  ReserveMLineFlag={ReserveMLineFlag}");
+            sw.WriteLine($"{ident}  KerningFlag={KerningFlag}");
+            sw.WriteLine($"{ident}  UseCodepageFlag={UseCodepageFlag}");
+            sw.WriteLine($"{ident}  UseShxBigFontFlag={UseShxBigFontFlag}");
+            sw.WriteLine($"{ident}  SubscriptFlag={SubscriptFlag}");
+            sw.WriteLine($"{ident}  SuperscriptFlag={SuperscriptFlag}");
+            sw.WriteLine($"{ident}  UseTextStyleFlag={UseTextStyleFlag}");
             sw.WriteLine($"{ident}Slant={Slant}");
             sw.WriteLine($"{ident}CharacterSpacing={CharacterSpacing}");
             sw.WriteLine($"{ident}UnderlineSpacing={UnderlineSpacing}");
@@ -2165,7 +2215,14 @@ namespace v8file.net
             {
                 sw.WriteLine($"{ident}Quat[{i}]={Quat[i]}");
             }
-            sw.WriteLine($"{ident}Dummy27={Dummy27}");
+            sw.WriteLine($"{ident}FormattingFlags=0x{FormattingFlags:X8} >");
+            sw.WriteLine($"{ident}  OverlineFlag={OverlineFlag}");
+            sw.WriteLine($"{ident}  FullJustificationFlag={FullJustificationFlag}");
+            sw.WriteLine($"{ident}  AcadInterCharSpacingFlag={AcadInterCharSpacingFlag}");
+            sw.WriteLine($"{ident}  BoldFlag={BoldFlag}");
+            sw.WriteLine($"{ident}  BackwardsFlag={BackwardsFlag}");
+            sw.WriteLine($"{ident}  UpsideDownFlag={UpsideDownFlag}");
+            sw.WriteLine($"{ident}  AcadFittedTextFlag={AcadFittedTextFlag}");
             sw.WriteLine($"{ident}TextStyleId={TextStyleId}");
             sw.WriteLine($"{ident}Dummy29={Dummy29}");
             sw.WriteLine($"{ident}FontNumber={FontNumber}");
